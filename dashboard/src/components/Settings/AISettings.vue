@@ -200,6 +200,13 @@ onMounted(async () => {
   align-items: stretch;
   gap: 0;
   min-width: 0;
+  /* Without this, this row (a plain block child of .settings-content, a
+     flex column) only grows as tall as its own content - shorter than the
+     dialog's 80vh - so .ai-settings-sidebar's border-right (and anything
+     else relying on this row's height) stops partway down instead of
+     reaching the dialog's actual bottom edge. */
+  flex: 1;
+  min-height: 0;
 }
 
 .ai-settings-sidebar {
@@ -235,6 +242,7 @@ onMounted(async () => {
 
 .ai-settings-main {
   min-width: 0;
+  min-height: 0;
 }
 
 .ai-settings-toolbar {
@@ -256,6 +264,7 @@ onMounted(async () => {
 .suggestions-list {
   display: flex;
   flex-wrap: wrap;
+  align-items: flex-start;
   gap: 8px;
 }
 

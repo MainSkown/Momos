@@ -66,7 +66,7 @@ withDefaults(
   padding-inline: 20px;
   padding-top: 10px;
   padding-bottom: 20px;
-  border-radius: 8px;
+  border-radius: var(--radius);
   width: auto;
   z-index: 45;
 }

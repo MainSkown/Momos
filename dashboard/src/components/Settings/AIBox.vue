@@ -164,9 +164,10 @@ watch(
     border-color var(--transition-normal),
     background-color var(--transition-normal),
     max-height var(--transition-normal);
-  width: fit-content;
-  max-width: 100%;
-  align-self: flex-start;
+  /* Grows to share out whatever width is left in its row (including a lone
+     item left on the last, shorter row) instead of shrinking to its own
+     content width. */
+  flex: 1 1 200px;
   min-width: 160px;
   box-sizing: border-box;
   overflow: hidden;
