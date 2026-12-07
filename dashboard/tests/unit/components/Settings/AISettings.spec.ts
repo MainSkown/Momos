@@ -40,14 +40,20 @@ import { aiModelsManager } from "@/components/tools";
 
 const AIBoxStub = {
   name: "AIBoxStub",
-  props: ["model", "installed", "selected"],
+  // AIBox now derives its own install state per-variant from
+  // variants[i].installed (each merged row already carries its own exact
+  // install state) instead of taking a separate group-level `installed`
+  // prop - see AIBox.vue's selectedVariant.
+  props: ["variants", "selected"],
   template: `<div
     class="ai-box-stub"
-    :data-name="model.name"
-    :data-family="model.family"
-    :data-installed="installed"
+    :data-name="variants[0].name"
+    :data-family="variants[0].family"
+    :data-installed="variants[0].installed"
     :data-selected="selected"
-    :data-recommended="model.recommended ?? ''"
+    :data-recommended="variants[0].recommended ?? ''"
+    :data-variant-count="variants.length"
+    :data-variant-names="variants.map((v) => v.name).join(',')"
   ></div>`,
 };
 
@@ -226,7 +232,7 @@ describe("AISettings embedded ConnectionSettings", () => {
 });
 
 describe("AISettings AIBox contract", () => {
-  it("still passes AIBox exactly the model/installed/selected props it receives today", async () => {
+  it("passes AIBox a variants array (plus selected) instead of a single model/installed pair", async () => {
     aiModelsManager.downloadable_models.value = [
       makeModel({ name: "contract-model:7b", family: "A" }),
     ];
@@ -236,9 +242,131 @@ describe("AISettings AIBox contract", () => {
     await flushPromises();
 
     const card = wrapper.findComponent(AIBoxStub);
-    expect(Object.keys(card.props()).sort()).toEqual(["installed", "model", "selected"]);
-    expect(card.props("installed")).toBe(false);
+    expect(Object.keys(card.props()).sort()).toEqual(["selected", "variants"]);
     expect(card.props("selected")).toBe(false);
-    expect((card.props("model") as OllamaModelData).name).toBe("contract-model:7b");
+    const variants = card.props("variants") as (OllamaModelData & { installed: boolean })[];
+    expect(variants).toHaveLength(1);
+    expect(variants[0]!.name).toBe("contract-model:7b");
+    expect(variants[0]!.installed).toBe(false);
+  });
+});
+
+describe("AISettings quantization-variant grouping", () => {
+  it("renders exactly one card for multiple rows sharing a base_name, with every variant in its variants prop", async () => {
+    aiModelsManager.downloadable_models.value = [
+      makeModel({
+        name: "qwen2.5:32b",
+        base_name: "qwen2.5:32b",
+        quantization: "Q4_K_M",
+        family: "qwen2.5",
+      }),
+      makeModel({
+        name: "qwen2.5:32b-instruct-q2_K",
+        base_name: "qwen2.5:32b",
+        quantization: "Q2_K",
+        family: "qwen2.5",
+        size_gb: 12.0,
+      }),
+      makeModel({
+        name: "qwen2.5:32b-instruct-q8_0",
+        base_name: "qwen2.5:32b",
+        quantization: "Q8_0",
+        family: "qwen2.5",
+        size_gb: 35.0,
+      }),
+    ];
+    aiModelsManager.installed_models.value = [];
+
+    const { wrapper } = mountComponent();
+    await flushPromises();
+
+    const cards = wrapper.findAll(".ai-box-stub");
+    expect(cards).toHaveLength(1);
+    const variantNames = cards[0]!.attributes("data-variant-names")!.split(",");
+    expect(variantNames.sort()).toEqual(
+      ["qwen2.5:32b", "qwen2.5:32b-instruct-q2_K", "qwen2.5:32b-instruct-q8_0"].sort(),
+    );
+  });
+
+  it("sorts a group's variants with the default (unlabeled/Q4_K_M) variant first", async () => {
+    aiModelsManager.downloadable_models.value = [
+      makeModel({
+        name: "qwen2.5:32b-instruct-q2_K",
+        base_name: "qwen2.5:32b",
+        quantization: "Q2_K",
+        family: "qwen2.5",
+        size_gb: 12.0,
+      }),
+      makeModel({
+        name: "qwen2.5:32b",
+        base_name: "qwen2.5:32b",
+        quantization: null,
+        family: "qwen2.5",
+        size_gb: 20.0,
+      }),
+    ];
+    aiModelsManager.installed_models.value = [];
+
+    const { wrapper } = mountComponent();
+    await flushPromises();
+
+    const card = wrapper.find(".ai-box-stub");
+    expect(card.attributes("data-variant-names")).toBe("qwen2.5:32b,qwen2.5:32b-instruct-q2_K");
+  });
+
+  it("counts sidebar filters by group, not by underlying catalogue row", async () => {
+    aiModelsManager.downloadable_models.value = [
+      makeModel({ name: "qwen2.5:32b", base_name: "qwen2.5:32b", family: "qwen2.5" }),
+      makeModel({
+        name: "qwen2.5:32b-instruct-q2_K",
+        base_name: "qwen2.5:32b",
+        family: "qwen2.5",
+      }),
+      makeModel({ name: "other:7b", family: "other" }),
+    ];
+    aiModelsManager.installed_models.value = [];
+
+    const { wrapper } = mountComponent();
+    await flushPromises();
+
+    // 2 groups (qwen2.5:32b's group + other:7b), not 3 rows - this is the
+    // regression this test exists to protect: reverting the count source
+    // back to the raw merged-row list must make this assertion fail.
+    expect(wrapper.find('[data-filter-id="all"]').text()).toContain("2");
+    expect(wrapper.find('[data-filter-id="family:qwen2.5"]').text()).toContain("1");
+    expect(wrapper.findAll(".ai-box-stub")).toHaveLength(2);
+  });
+
+  it("surfaces a group when the search query only matches a non-default variant's name", async () => {
+    aiModelsManager.downloadable_models.value = [
+      makeModel({ name: "qwen2.5:32b", base_name: "qwen2.5:32b", family: "qwen2.5" }),
+      makeModel({
+        name: "qwen2.5:32b-instruct-q2_K",
+        base_name: "qwen2.5:32b",
+        family: "qwen2.5",
+      }),
+    ];
+    aiModelsManager.installed_models.value = [];
+
+    const { wrapper } = mountComponent();
+    await flushPromises();
+
+    await wrapper.find(".ai-settings-search-input").setValue("q2_k");
+
+    expect(wrapper.findAll(".ai-box-stub")).toHaveLength(1);
+  });
+
+  it("renders a model with no siblings as a single-variant group, unchanged from before grouping existed", async () => {
+    aiModelsManager.downloadable_models.value = [
+      makeModel({ name: "solo-model:7b", family: "A" }),
+    ];
+    aiModelsManager.installed_models.value = [];
+
+    const { wrapper } = mountComponent();
+    await flushPromises();
+
+    const cards = wrapper.findAll(".ai-box-stub");
+    expect(cards).toHaveLength(1);
+    expect(cards[0]!.attributes("data-variant-count")).toBe("1");
   });
 });

@@ -26,10 +26,9 @@
           class="model-entry"
         >
           <AIBox
-            :model="model"
-            :installed="isInstalled(model.name)"
+            :variants="[{ ...model, installed: isInstalled(model.name) }]"
             :selected="selected_agent_model_name === model.name"
-            @select="selected_agent_model_name = model.name"
+            @select="(variant) => (selected_agent_model_name = variant.name)"
             @download-finished="refreshInstalledModels"
             @deleted="refreshInstalledModels"
           />
@@ -57,10 +56,9 @@
           class="model-entry"
         >
           <AIBox
-            :model="model"
-            :installed="true"
+            :variants="[{ ...model, installed: true }]"
             :selected="selected_agent_model_name === model.name"
-            @select="selected_agent_model_name = model.name"
+            @select="(variant) => (selected_agent_model_name = variant.name)"
             @download-finished="refreshInstalledModels"
             @deleted="refreshInstalledModels"
           />
@@ -79,10 +77,9 @@
           class="model-entry"
         >
           <AIBox
-            :model="model"
-            :installed="isInstalled(model.name)"
+            :variants="[{ ...model, installed: isInstalled(model.name) }]"
             :selected="selected_parsing_model_name === model.name"
-            @select="selected_parsing_model_name = model.name"
+            @select="(variant) => (selected_parsing_model_name = variant.name)"
             @download-finished="refreshInstalledModels"
             @deleted="refreshInstalledModels"
           />
@@ -110,10 +107,9 @@
           class="model-entry"
         >
           <AIBox
-            :model="model"
-            :installed="true"
+            :variants="[{ ...model, installed: true }]"
             :selected="selected_parsing_model_name === model.name"
-            @select="selected_parsing_model_name = model.name"
+            @select="(variant) => (selected_parsing_model_name = variant.name)"
             @download-finished="refreshInstalledModels"
             @deleted="refreshInstalledModels"
           />

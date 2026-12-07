@@ -42,19 +42,19 @@
       </div>
 
       <div class="scrollable-panel ai-settings-grid-wrapper" style="max-height: 75vh">
-        <div v-if="filteredModels.length === 0" class="ai-settings-empty">
+        <div v-if="filteredGroups.length === 0" class="ai-settings-empty">
           {{ $t("models.no_search_results") }}
         </div>
         <div v-else class="suggestions-list">
           <AIBox
-            v-for="model in filteredModels"
-            :key="model.name"
-            :model="model"
-            :installed="model.installed"
-            :selected="isSelected(model.name)"
+            v-for="group in filteredGroups"
+            :key="group.base_name"
+            :variants="group.variants"
+            :selected="isGroupSelected(group)"
+            :preselected-variant-name="props.selectedModelName"
             @deleted="refreshInstalledModels"
             @download-finished="refreshInstalledModels"
-            @select="onSelect(model)"
+            @select="onSelect"
           />
         </div>
       </div>
@@ -72,6 +72,16 @@ import { useI18n } from "vue-i18n";
 
 type MergedModel = OllamaModelData & { installed: boolean };
 type FilterId = "all" | "installed" | "recommended_agent" | "recommended_parsing" | `family:${string}`;
+
+// Groups quantization variants of the same model (sharing a base_name)
+// under one card instead of one card per catalogue row - see
+// docs/plans/milestone-3b-model-quantization-selection.md's Q4.
+type ModelGroup = {
+  base_name: string;
+  family: string;
+  recommended: MergedModel["recommended"];
+  variants: MergedModel[];
+};
 
 const props = withDefaults(
   defineProps<{
@@ -117,32 +127,70 @@ const mergedModels = computed<MergedModel[]>(() => {
   return merged;
 });
 
+// One group per base_name: the variant whose own name equals the group's
+// base_name is always the pre-existing/default tag (every curated quant
+// sibling points its base_name at that original row's name), so it's used
+// to identify the default without relying on a quantization label that a
+// curated default row may or may not carry. Remaining variants sort by
+// size_gb descending (highest quality/largest first, down to the most
+// aggressive VRAM reduction).
+const groupedModels = computed<ModelGroup[]>(() => {
+  const groups = new Map<string, MergedModel[]>();
+  for (const model of mergedModels.value) {
+    const key = model.base_name ?? model.name;
+    const existing = groups.get(key);
+    if (existing) {
+      existing.push(model);
+    } else {
+      groups.set(key, [model]);
+    }
+  }
+
+  return Array.from(groups.entries()).map(([base_name, variants]) => {
+    const defaultVariant = variants.find((v) => v.name === base_name) ?? variants[0]!;
+    const rest = variants
+      .filter((v) => v !== defaultVariant)
+      .sort((a, b) => b.size_gb - a.size_gb);
+
+    return {
+      base_name,
+      family: defaultVariant.family,
+      recommended: variants.find((v) => v.recommended)?.recommended ?? null,
+      variants: [defaultVariant, ...rest],
+    };
+  });
+});
+
 const families = computed(() =>
-  Array.from(new Set(mergedModels.value.map((model) => model.family))).sort((a, b) =>
+  Array.from(new Set(groupedModels.value.map((group) => group.family))).sort((a, b) =>
     a.localeCompare(b),
   ),
 );
+
+function groupIsInstalled(group: ModelGroup): boolean {
+  return group.variants.some((variant) => variant.installed);
+}
 
 const staticFilters = computed(() => [
   {
     id: "all" as FilterId,
     labelKey: "models.all_models",
-    count: mergedModels.value.length,
+    count: groupedModels.value.length,
   },
   {
     id: "installed" as FilterId,
     labelKey: "models.installed",
-    count: mergedModels.value.filter((model) => model.installed).length,
+    count: groupedModels.value.filter(groupIsInstalled).length,
   },
   {
     id: "recommended_agent" as FilterId,
     labelKey: "models.recommended_agent",
-    count: mergedModels.value.filter((model) => model.recommended === "agent").length,
+    count: groupedModels.value.filter((group) => group.recommended === "agent").length,
   },
   {
     id: "recommended_parsing" as FilterId,
     labelKey: "models.recommended_parsing",
-    count: mergedModels.value.filter((model) => model.recommended === "parsing").length,
+    count: groupedModels.value.filter((group) => group.recommended === "parsing").length,
   },
 ]);
 
@@ -150,30 +198,34 @@ const familyFilters = computed(() =>
   families.value.map((family) => ({
     id: `family:${family}` as FilterId,
     label: family,
-    count: mergedModels.value.filter((model) => model.family === family).length,
+    count: groupedModels.value.filter((group) => group.family === family).length,
   })),
 );
 
-const filteredModels = computed<MergedModel[]>(() => {
-  let list = mergedModels.value;
+const filteredGroups = computed<ModelGroup[]>(() => {
+  let list = groupedModels.value;
 
   if (activeFilter.value === "installed") {
-    list = list.filter((model) => model.installed);
+    list = list.filter(groupIsInstalled);
   } else if (activeFilter.value === "recommended_agent") {
-    list = list.filter((model) => model.recommended === "agent");
+    list = list.filter((group) => group.recommended === "agent");
   } else if (activeFilter.value === "recommended_parsing") {
-    list = list.filter((model) => model.recommended === "parsing");
+    list = list.filter((group) => group.recommended === "parsing");
   } else if (activeFilter.value.startsWith("family:")) {
     const family = activeFilter.value.slice("family:".length);
-    list = list.filter((model) => model.family === family);
+    list = list.filter((group) => group.family === family);
   }
 
   const query = searchQuery.value.trim().toLowerCase();
   if (query.length > 0) {
-    list = list.filter((model) => model.name.toLowerCase().includes(query));
+    list = list.filter((group) =>
+      group.variants.some((variant) => variant.name.toLowerCase().includes(query)),
+    );
   }
 
-  return [...list].sort((a, b) => a.parameters_size_b - b.parameters_size_b);
+  return [...list].sort(
+    (a, b) => a.variants[0]!.parameters_size_b - b.variants[0]!.parameters_size_b,
+  );
 });
 
 function onSelect(model: OllamaModelData) {
@@ -182,8 +234,11 @@ function onSelect(model: OllamaModelData) {
   }
 }
 
-function isSelected(modelName: string): boolean {
-  return props.selectable && props.selectedModelName === modelName;
+function isGroupSelected(group: ModelGroup): boolean {
+  return (
+    props.selectable &&
+    group.variants.some((variant) => variant.name === props.selectedModelName)
+  );
 }
 
 async function refreshInstalledModels() {

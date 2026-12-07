@@ -2,62 +2,75 @@
   <div
     class="border ai-box column"
     :class="{ 'is-selected': selected }"
-    @click="emits('select')"
+    @click="emits('select', selectedVariant)"
   >
     <button
       v-if="!isBeingDownloaded()"
       class="button action-button"
-      :class="installed ? 'action-button-delete' : 'action-button-add'"
+      :class="selectedVariant.installed ? 'action-button-delete' : 'action-button-add'"
       type="button"
-      :aria-label="installed ? $t('models.delete') : $t('models.install')"
-      :title="installed ? $t('models.delete') : $t('models.install')"
+      :aria-label="selectedVariant.installed ? $t('models.delete') : $t('models.install')"
+      :title="selectedVariant.installed ? $t('models.delete') : $t('models.install')"
       @click.stop="
         async () => {
-          if (!installed) await store.downloadModel(model.name);
+          if (!selectedVariant.installed) await store.downloadModel(selectedVariant.name);
           else toDelete = true;
         }
       "
     >
       <span class="material-icons-outlined">
-        {{ installed ? "delete_outline" : "download" }}
+        {{ selectedVariant.installed ? "delete_outline" : "download" }}
       </span>
     </button>
-    <span class="text-bold model-name">{{ model.name }}</span>
+    <span class="text-bold model-name">{{ selectedVariant.name }}</span>
+    <div v-if="variants.length > 1" class="quant-picker" @click.stop>
+      <button
+        v-for="variant in variants"
+        :key="variant.name"
+        type="button"
+        class="button no-border quant-pill"
+        :class="{ 'is-active': variant === selectedVariant }"
+        @click="selectedVariant = variant"
+      >
+        {{ variant.quantization ?? $t("models.quantization_default") }} ·
+        {{ variant.size_gb.toFixed(1) }}GB
+      </button>
+    </div>
     <div class="model-meta-group">
       <div class="model-meta-short-row">
         <span class="model-meta model-meta-short"
-          >{{ model.parameters_size_b.toFixed(1) }}B</span
+          >{{ selectedVariant.parameters_size_b.toFixed(1) }}B</span
         >
         <span class="model-meta model-meta-short"
-          >{{ model.size_gb.toFixed(1) }}GB</span
+          >{{ selectedVariant.size_gb.toFixed(1) }}GB</span
         >
         <span class="model-meta model-meta-short"
-          >{{ model.context_window / 1000 }}K</span
+          >{{ selectedVariant.context_window / 1000 }}K</span
         >
         <span
-          v-if="model.thinking"
+          v-if="selectedVariant.thinking"
           class="model-meta model-meta-short material-icons-outlined"
           >psychology</span
         >
       </div>
       <div class="model-meta-expanded">
         <span class="model-meta model-meta-full"
-          >{{ $t("models.parameters") }}: {{ model.parameters_size_b.toFixed(1) }}B</span
+          >{{ $t("models.parameters") }}: {{ selectedVariant.parameters_size_b.toFixed(1) }}B</span
         >
         <span class="model-meta model-meta-full"
-          >{{ $t("models.size") }}: {{ model.size_gb.toFixed(1) }}GB</span
+          >{{ $t("models.size") }}: {{ selectedVariant.size_gb.toFixed(1) }}GB</span
         >
         <span class="model-meta model-meta-full"
-          >{{ $t("models.context_window") }}: {{ model.context_window / 1000 }}K</span
+          >{{ $t("models.context_window") }}: {{ selectedVariant.context_window / 1000 }}K</span
         >
-        <span v-if="model.thinking" class="model-meta model-meta-full"
+        <span v-if="selectedVariant.thinking" class="model-meta model-meta-full"
           >{{ $t("models.thinking") }}</span
         >
       </div>
       <div v-if="isBeingDownloaded()">
         <progress
-          :value="store.getQueueObjectCompletion(model.name).completed"
-          :max="store.getQueueObjectCompletion(model.name).total"
+          :value="store.getQueueObjectCompletion(selectedVariant.name).completed"
+          :max="store.getQueueObjectCompletion(selectedVariant.name).total"
         />
       </div>
     </div>
@@ -105,28 +118,45 @@ import { deleteModel } from "@/api";
 import { toast } from "vue3-toastify";
 import { useI18n } from "vue-i18n";
 
+type InstalledModelData = OllamaModelData & { installed: boolean };
+
 const store = useMomosStore();
 const { t: $t } = useI18n();
 
 const toDelete = ref<boolean>(false);
 
-const emits = defineEmits(["deleted", "download-finished", "select"]);
+const emits = defineEmits<{
+  deleted: [];
+  "download-finished": [];
+  select: [variant: InstalledModelData];
+}>();
 
 const props = withDefaults(
   defineProps<{
-    model: OllamaModelData;
-    installed: boolean;
+    variants: InstalledModelData[];
     selected?: boolean;
+    preselectedVariantName?: string | null;
   }>(),
   {
     selected: false,
+    preselectedVariantName: null,
   },
 );
 
+// variants[0] is always the group's default/pre-existing tag - see
+// AISettings.vue's groupedModels, which sorts it first. Preferring a
+// variant matching preselectedVariantName lets a dialog that already has
+// a project's chosen quantized tag open with that exact variant active,
+// instead of always resetting to the default.
+const selectedVariant = ref<InstalledModelData>(
+  props.variants.find((variant) => variant.name === props.preselectedVariantName) ??
+    props.variants[0]!,
+);
+
 async function _deleteModel() {
-  if (props.installed) {
+  if (selectedVariant.value.installed) {
     const result = await deleteModel({
-      body: { model_name: props.model.name },
+      body: { model_name: selectedVariant.value.name },
     });
 
     if (result.response?.status === 200) {
@@ -139,7 +169,7 @@ async function _deleteModel() {
 }
 
 function isBeingDownloaded() {
-  return store.download_queue.some((q) => q.model_name === props.model.name);
+  return store.download_queue.some((q) => q.model_name === selectedVariant.value.name);
 }
 
 watch(
@@ -237,6 +267,27 @@ watch(
 .action-button-delete:hover {
   background-color: rgba(219, 18, 18, 0.12);
   border-color: rgba(219, 18, 18, 0.45);
+}
+
+.quant-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  cursor: default;
+}
+
+.quant-pill {
+  padding: 2px 8px;
+  font-size: 0.72rem;
+  border: 1px solid var(--border-primary);
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.quant-pill.is-active {
+  border-color: var(--active-bg);
+  background-color: var(--hover-bg);
+  color: var(--text-white);
 }
 
 .model-name {

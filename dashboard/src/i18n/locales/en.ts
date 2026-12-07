@@ -159,7 +159,8 @@ export const en = {
         size: "Size",
         context_window: "Context window",
         thinking: "Thinking",
-        model_not_available: "{name} is not installed on this connection."
+        model_not_available: "{name} is not installed on this connection.",
+        quantization_default: "Default"
     },
 
     settings: {
