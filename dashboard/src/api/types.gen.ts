@@ -729,6 +729,14 @@ export type OllamaModelData = {
      */
     name: string;
     /**
+     * Base Name
+     */
+    base_name?: string | null;
+    /**
+     * Quantization
+     */
+    quantization?: string | null;
+    /**
      * Parameters Size B
      */
     parameters_size_b: number;
