@@ -217,6 +217,36 @@ async def test_get_models_list_computes_size_gb_from_bytes(fake_ollama_manager):
     assert result.models[0].parameters_size_b == 0.0
 
 
+@pytest.mark.asyncio
+async def test_get_models_list_reads_quantization_from_show_details(fake_ollama_manager):
+    model = MagicMock()
+    model.model = "qwen2.5:32b-instruct-q2_K"
+    model.size = 12 * (1024**3)
+    model.details = SimpleNamespace(family="qwen2.5", parameter_size="32.8B", quantization_level="Q2_K")
+    models_list = SimpleNamespace(models=[model])
+    fake_ollama_manager.list_models = AsyncMock(return_value=models_list)
+    fake_ollama_manager.show = AsyncMock(return_value=MagicMock(modelinfo={}, capabilities=[]))
+
+    result = await OllamaService.get_models_list()
+
+    assert result.models[0].quantization == "Q2_K"
+
+
+@pytest.mark.asyncio
+async def test_get_models_list_quantization_is_none_when_details_missing_it(fake_ollama_manager):
+    model = MagicMock()
+    model.model = "llama3:8b"
+    model.size = 2 * (1024**3)
+    model.details = SimpleNamespace(family="llama3", parameter_size="8B")
+    models_list = SimpleNamespace(models=[model])
+    fake_ollama_manager.list_models = AsyncMock(return_value=models_list)
+    fake_ollama_manager.show = AsyncMock(return_value=MagicMock(modelinfo={}, capabilities=[]))
+
+    result = await OllamaService.get_models_list()
+
+    assert result.models[0].quantization is None
+
+
 # --- delete_model: ordering (Phase 4 item 3) -------------------------------
 
 

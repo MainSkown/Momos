@@ -44,6 +44,7 @@ class OllamaService:
                 family = getattr(details, "family", "") if details else ""
                 param_str = getattr(details, "parameter_size", "") if details else ""
                 parameters_size_b = parse_parameter_size(param_str)
+                quantization = getattr(details, "quantization_level", None) if details else None
 
                 size_bytes = getattr(model, "size", 0)
                 size_gb = round(size_bytes / (1024**3), 2)
@@ -52,6 +53,7 @@ class OllamaService:
                     OllamaModelData(
                         family=family,
                         name=model.model,
+                        quantization=quantization,
                         parameters_size_b=parameters_size_b,
                         thinking=capabilities["thinking"],
                         context_window=capabilities["context_window"],
