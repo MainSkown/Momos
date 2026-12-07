@@ -1,6 +1,6 @@
 from pathlib import Path
 from typing import Literal, Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 import json
 import re
 
@@ -46,6 +46,12 @@ class OllamaModelData(BaseModel):
     # Base identification
     family: str
     name: str
+    # Groups quantization variants of the same model under one catalogue
+    # identity (e.g. "qwen2.5:32b" and "qwen2.5:32b-instruct-q2_K" share a
+    # base_name) so the dashboard can render them as one card with a
+    # quantization picker instead of one card per variant.
+    base_name: Optional[str] = None
+    quantization: Optional[str] = None
 
     # Sizing & Specs
     parameters_size_b: float
@@ -53,6 +59,12 @@ class OllamaModelData(BaseModel):
     context_window: int  # Raw token count
     size_gb: float  # Disk footprint in GB
     recommended: Optional[Literal["parsing", "agent"]] = None
+
+    @model_validator(mode="after")
+    def _default_base_name_to_name(self) -> "OllamaModelData":
+        if not self.base_name:
+            self.base_name = self.name
+        return self
 
 
 class OllamaModelsList(BaseModel):

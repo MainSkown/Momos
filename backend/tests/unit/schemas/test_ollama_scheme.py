@@ -3,10 +3,51 @@ import json
 import pytest
 
 from src.schemas.ollama_scheme import (
+    OllamaModelData,
     OllamaModelsList,
     export_json_schema,
     parse_parameter_size,
 )
+
+
+def _model_data(**overrides) -> OllamaModelData:
+    defaults = dict(
+        family="qwen2.5",
+        name="qwen2.5:32b",
+        parameters_size_b=32.8,
+        thinking=False,
+        context_window=32000,
+        size_gb=20.0,
+    )
+    defaults.update(overrides)
+    return OllamaModelData(**defaults)
+
+
+def test_base_name_defaults_to_name_when_omitted():
+    model = _model_data()
+
+    assert model.base_name == "qwen2.5:32b"
+
+
+def test_base_name_keeps_explicit_value():
+    model = _model_data(base_name="qwen2.5:32b", name="qwen2.5:32b-instruct-q2_K")
+
+    assert model.base_name == "qwen2.5:32b"
+
+
+def test_quantization_defaults_to_none():
+    model = _model_data()
+
+    assert model.quantization is None
+
+
+def test_quantization_and_base_name_round_trip_through_json():
+    model = _model_data(name="qwen2.5:32b-instruct-q2_K", base_name="qwen2.5:32b", quantization="Q2_K")
+
+    restored = OllamaModelData.model_validate_json(model.model_dump_json())
+
+    assert restored.base_name == "qwen2.5:32b"
+    assert restored.quantization == "Q2_K"
 
 
 @pytest.mark.parametrize(

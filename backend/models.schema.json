@@ -10,6 +10,30 @@
           "title": "Name",
           "type": "string"
         },
+        "base_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Base Name"
+        },
+        "quantization": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Quantization"
+        },
         "parameters_size_b": {
           "title": "Parameters Size B",
           "type": "number"
