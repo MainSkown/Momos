@@ -1,7 +1,8 @@
 # Unit/Integration Testing Plan — Backend & Dashboard
 
-Status: **planning only** — no code written yet. This document is the plan to
-execute in a follow-up task.
+Status: **implemented and running** — the suite described here is in place, runs
+in CI, and has been used to ship Milestones 1-4 of the release plan. Run it locally
+with `pytest` from `backend/` and `yarn test` + `yarn type-check` from `dashboard/`.
 
 ## Goals
 
