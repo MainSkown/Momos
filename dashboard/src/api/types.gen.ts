@@ -3466,6 +3466,62 @@ export type TestOllamaConnectionResponses = {
 
 export type TestOllamaConnectionResponse = TestOllamaConnectionResponses[keyof TestOllamaConnectionResponses];
 
+export type GetTargetReportData = {
+    body?: never;
+    path: {
+        /**
+         * Target Id
+         */
+        target_id: string;
+    };
+    query?: never;
+    url: '/api/target/{target_id}/report';
+};
+
+export type GetTargetReportErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetTargetReportError = GetTargetReportErrors[keyof GetTargetReportErrors];
+
+export type GetTargetReportResponses = {
+    /**
+     * Successful Response
+     */
+    200: unknown;
+};
+
+export type GetProjectReportData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/project/{project_id}/report';
+};
+
+export type GetProjectReportErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetProjectReportError = GetProjectReportErrors[keyof GetProjectReportErrors];
+
+export type GetProjectReportResponses = {
+    /**
+     * Successful Response
+     */
+    200: unknown;
+};
+
 export type WsTypesData = {
     body?: never;
     path?: never;
