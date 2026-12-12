@@ -39,3 +39,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Backend and dashboard test suites run in CI.
 - Docker Compose credentials are read from a gitignored `.env` file.
 - `docs/` is tracked in git; `docs/history` stays ignored.
+- Licensed under GPL-3.0; added `SECURITY.md` (GitHub Security Advisories),
+  `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1) and `CONTRIBUTING.md`.
+- Added `docs/architecture.md` and `docs/user_guide.md`.
+- `docker-compose.yml` services restart automatically and `momos-backend`
+  waits for `db`/`ollama` to report healthy before starting.
