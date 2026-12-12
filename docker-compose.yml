@@ -1,7 +1,8 @@
 services:
   momos-backend:
     container_name: "momos-backend"
-    build: 
+    restart: unless-stopped
+    build:
       context: ./backend
       target: prod
     volumes:
@@ -16,15 +17,18 @@ services:
       OLLAMA_HOST: ${OLLAMA_HOST:?set OLLAMA_HOST in .env}
       OLLAMA_PORT: ${OLLAMA_PORT:?set OLLAMA_PORT in .env}
     depends_on:
-      - db
-      - ollama
+      db:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
     networks:
       - momos-net
 
   # The Frontend
   momos-dashboard:
     container_name: "momos-dashboard"
-    build: 
+    restart: unless-stopped
+    build:
       context: ./dashboard
       target: production-stage
     ports:
@@ -35,6 +39,7 @@ services:
   # The Memory & Data
   db:
     container_name: "momos-db"
+    restart: unless-stopped
     image: pgvector/pgvector:pg16
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
@@ -42,15 +47,28 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
     volumes:
       - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
     networks:
       - momos-net
 
   # The LLM Engine
   ollama:
     container_name: "momos-ollama"
+    restart: unless-stopped
     image: ollama/ollama:latest
     volumes:
       - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
     networks:
       - momos-net
     # If you have an NVIDIA GPU, uncomment these lines for massive speedups:
