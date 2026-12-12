@@ -51,6 +51,7 @@ export const en = {
         agent_start_failed: "Could not start the agent",
         agent_pause_failed: "Could not pause the agent",
         agent_finish_failed: "Could not finish the agent",
+        report_generation_failed: "Could not generate the report",
         hold_to_finish_tooltip: "Click to pause, hold to finish the run",
         hold_to_finish_tooltip_paused: "Click to resume, hold to finish the run"
     },
@@ -416,7 +417,9 @@ export const en = {
         filter_date_from: "From",
         filter_date_to: "To",
         load_failed: "Could not load vulnerabilities",
-        retry: "Retry"
+        retry: "Retry",
+        generate_report: "Generate report",
+        report_generation_failed: "Could not generate the report"
     },
 
     history: {

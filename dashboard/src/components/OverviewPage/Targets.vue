@@ -22,6 +22,7 @@
           <div class="border run-cell" />
           <div class="border small-cell" />
           <div class="border small-cell" />
+          <div class="border small-cell" />
         </div>
 
         <!-- Target Rows -->
@@ -57,6 +58,17 @@
             >
               <span class="material-icons-outlined" data-fallback="✕">
                 settings
+              </span>
+            </div>
+
+            <!-- Generate report button -->
+            <div
+              class="button border small-cell generate-report-button"
+              :class="{ disabled: isTargetBusy(t) }"
+              @click="!isTargetBusy(t) && generateReport(t)"
+            >
+              <span class="material-icons-outlined" data-fallback="✕">
+                description
               </span>
             </div>
 
@@ -141,6 +153,7 @@ import { useI18n } from "vue-i18n";
 import TargetSettingsDialog from "./TargetSettingsDialog.vue";
 import Dialog from "../reusable/Dialog.vue";
 import AgentRunButton from "./AgentRunButton.vue";
+import { downloadFile } from "@/utils/download";
 
 const { t: $t } = useI18n();
 const store = useMomosStore();
@@ -200,6 +213,21 @@ function addTarget() {
 
 function deleteTarget(id: string) {
   store.deleteTarget(id);
+}
+
+function todayIsoDate(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+async function generateReport(t: tTarget) {
+  try {
+    await downloadFile(
+      `/api/target/${t.id}/report`,
+      `${t.name}-report-${todayIsoDate()}.pdf`,
+    );
+  } catch {
+    toast.error($t("targets.report_generation_failed"));
+  }
 }
 </script>
 

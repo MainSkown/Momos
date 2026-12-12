@@ -23,7 +23,13 @@ vi.mock("@/api", () => ({
   updateVulnerability: vi.fn(),
 }));
 
+vi.mock("@/utils/download", () => ({
+  downloadFile: vi.fn(),
+}));
+
 import { getAllVulnerabilitiesInProject } from "@/api";
+import { toast } from "vue3-toastify";
+import { downloadFile } from "@/utils/download";
 
 function makeVuln(overrides: Partial<ResponseVulnerability> = {}): ResponseVulnerability {
   return {
@@ -56,7 +62,12 @@ function makeTarget(overrides: Partial<ResponseTarget> = {}): ResponseTarget {
 }
 
 function mountComponent(
-  opts: { openedProject?: string; targets?: ResponseTarget[] } = {},
+  opts: {
+    openedProject?: string;
+    targets?: ResponseTarget[];
+    projects?: { id: string; name: string }[];
+    runningTargetId?: string | null;
+  } = {},
 ) {
   const pinia = createTestingPinia({
     stubActions: true,
@@ -64,6 +75,8 @@ function mountComponent(
       momos: {
         openedProject: opts.openedProject ?? "project-a",
         targets: opts.targets ?? [],
+        projects: opts.projects ?? [{ id: "project-a", name: "My Project" }],
+        running_targets: { "project-a": opts.runningTargetId ?? null },
       },
     },
   });
@@ -83,6 +96,8 @@ function cardTitles(wrapper: ReturnType<typeof mountComponent>["wrapper"]) {
 describe("Vulnerabilities filters", () => {
   beforeEach(() => {
     vi.mocked(getAllVulnerabilitiesInProject).mockReset();
+    vi.mocked(downloadFile).mockReset().mockResolvedValue(undefined);
+    vi.mocked(toast.error).mockClear();
   });
 
   it("name filter is case-insensitive substring", async () => {
@@ -249,5 +264,59 @@ describe("Vulnerabilities filters", () => {
     expect(wrapper.text()).not.toContain("vulnerabilities.no_vulnerabilities");
     expect(wrapper.text()).toContain("vulnerabilities.load_failed");
     expect(wrapper.find(".retry-button").exists()).toBe(true);
+  });
+});
+
+describe("Vulnerabilities generate-report button", () => {
+  beforeEach(() => {
+    vi.mocked(getAllVulnerabilitiesInProject).mockResolvedValue({
+      data: [],
+    } as never);
+    vi.mocked(downloadFile).mockReset().mockResolvedValue(undefined);
+    vi.mocked(toast.error).mockClear();
+  });
+
+  it("is disabled and does not call downloadFile when a target in the project is running", async () => {
+    const { wrapper } = mountComponent({ runningTargetId: "target-a" });
+    await flushPromises();
+
+    const reportButton = wrapper.find(".generate-report-button");
+    expect(reportButton.classes()).toContain("disabled");
+
+    await reportButton.trigger("click");
+
+    expect(downloadFile).not.toHaveBeenCalled();
+  });
+
+  it("calls downloadFile with the project's report URL and a filename containing the project's name when not busy", async () => {
+    const { wrapper } = mountComponent({
+      openedProject: "project-a",
+      projects: [{ id: "project-a", name: "My Project" }],
+      runningTargetId: null,
+    });
+    await flushPromises();
+
+    const reportButton = wrapper.find(".generate-report-button");
+    expect(reportButton.classes()).not.toContain("disabled");
+
+    await reportButton.trigger("click");
+
+    expect(downloadFile).toHaveBeenCalledTimes(1);
+    const [url, filename] = vi.mocked(downloadFile).mock.calls[0]!;
+    expect(url).toContain("/api/project/project-a/report");
+    expect(filename).toContain("My Project");
+  });
+
+  it("shows a toast error when downloadFile rejects", async () => {
+    vi.mocked(downloadFile).mockReset().mockRejectedValue(new Error("boom"));
+    const { wrapper } = mountComponent({ runningTargetId: null });
+    await flushPromises();
+
+    const reportButton = wrapper.find(".generate-report-button");
+    await reportButton.trigger("click");
+
+    await vi.waitFor(() => {
+      expect(toast.error).toHaveBeenCalledTimes(1);
+    });
   });
 });

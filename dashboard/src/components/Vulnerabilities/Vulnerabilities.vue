@@ -40,6 +40,16 @@
           class="input-field"
           :title="$t('vulnerabilities.filter_date_to')"
         />
+        <div
+          class="button border generate-report-button"
+          :class="{ disabled: isProjectBusy }"
+          :title="$t('vulnerabilities.generate_report')"
+          @click="!isProjectBusy && generateReport()"
+        >
+          <span class="material-icons-outlined" data-fallback="✎">
+            description
+          </span>
+        </div>
       </div>
 
       <div class="column gap-low scrollable-panel vuln-list">
@@ -66,9 +76,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { toast } from "vue3-toastify";
 import { useMomosStore } from "@/store/momos_store";
 import { getAllVulnerabilitiesInProject } from "@/api";
 import type { tVulnerability } from "@/types";
+import { downloadFile } from "@/utils/download";
 import VulnerabilityCard from "./VulnerabilityCard.vue";
 
 const { t: $t } = useI18n();
@@ -179,6 +191,28 @@ function onUpdated(updated: tVulnerability) {
 function onDeleted(id: string) {
   vulnerabilities.value = vulnerabilities.value.filter((v) => v.id !== id);
 }
+
+const isProjectBusy = computed(() =>
+  Boolean(store.getRunningTarget(store.openedProject)),
+);
+
+function todayIsoDate(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+async function generateReport() {
+  try {
+    const projectName =
+      store.projects.find((p) => p.id === store.openedProject)?.name ??
+      store.openedProject;
+    await downloadFile(
+      `/api/project/${store.openedProject}/report`,
+      `${projectName}-report-${todayIsoDate()}.pdf`,
+    );
+  } catch {
+    toast.error($t("vulnerabilities.report_generation_failed"));
+  }
+}
 </script>
 
 <style scoped lang="css">
@@ -196,6 +230,12 @@ function onDeleted(id: string) {
 .filter-bar .input-field {
   flex: 1;
   min-width: 140px;
+}
+
+.generate-report-button {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 5px 10px;
 }
 
 .vuln-list {
@@ -217,5 +257,11 @@ function onDeleted(id: string) {
 
 .retry-button {
   width: fit-content;
+}
+
+.disabled {
+  opacity: 0.4;
+  pointer-events: none;
+  cursor: not-allowed;
 }
 </style>

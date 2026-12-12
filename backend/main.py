@@ -20,6 +20,7 @@ from src.routers import (
     user_settings_router,
     scope_discovery_router,
     connection_router,
+    report_router,
 )
 from src.schemas import export_json_schema, OllamaModelsList
 from src.services.connection_service import SAVED_CONNECTION_TIMEOUT_SECONDS
@@ -130,5 +131,6 @@ app.include_router(session_router, prefix="/api")
 app.include_router(user_settings_router, prefix="/api")
 app.include_router(scope_discovery_router, prefix="/api")
 app.include_router(connection_router, prefix="/api")
+app.include_router(report_router, prefix="/api")
 # --- WebSockets ---
 app.include_router(websocket_router, prefix="/ws")
