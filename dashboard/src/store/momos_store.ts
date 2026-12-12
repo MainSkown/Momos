@@ -17,6 +17,12 @@ import {
   getTargetAttackVectors,
   type ResponseAttackVector,
   type AttackVectorUpdate,
+  getTargetFootholds,
+  getFootholdAttackVectors,
+  type ResponseFoothold,
+  type ResponseFootholdAttackVector,
+  type FootholdUpdate,
+  type FootholdAttackVectorUpdate,
   getProjectTestSessions,
   getTestSession,
   deleteTestSession,
@@ -63,6 +69,12 @@ interface State {
   };
   attack_vectors: {
     [target_id: string]: ResponseAttackVector[];
+  };
+  footholds: {
+    [target_id: string]: ResponseFoothold[];
+  };
+  foothold_attack_vectors: {
+    [foothold_id: string]: ResponseFootholdAttackVector[];
   };
   // History's own state - a project-keyed list (for HistoryList.vue,
   // refreshed via loadSessions whenever the project or its filters
@@ -140,6 +152,54 @@ function registerAttackVectorHook() {
   });
 }
 
+let footholdHookRegistered = false;
+
+function registerFootholdHook() {
+  if (footholdHookRegistered) return;
+  footholdHookRegistered = true;
+
+  const ws_client = useWebSocketClient();
+  ws_client.add_hook("FootholdUpdate", (message) => {
+    if (message.error) return;
+
+    const update = message as FootholdUpdate;
+    const store = useMomosStore();
+    const footholds = store.footholds[update.target_id] ?? [];
+    const index = footholds.findIndex((f) => f.id === update.foothold.id);
+
+    if (index === -1) {
+      store.footholds[update.target_id] = [...footholds, update.foothold];
+    } else {
+      footholds[index] = update.foothold;
+      store.footholds[update.target_id] = footholds;
+    }
+  });
+}
+
+let footholdAttackVectorHookRegistered = false;
+
+function registerFootholdAttackVectorHook() {
+  if (footholdAttackVectorHookRegistered) return;
+  footholdAttackVectorHookRegistered = true;
+
+  const ws_client = useWebSocketClient();
+  ws_client.add_hook("FootholdAttackVectorUpdate", (message) => {
+    if (message.error) return;
+
+    const update = message as FootholdAttackVectorUpdate;
+    const store = useMomosStore();
+    const vectors = store.foothold_attack_vectors[update.vector.foothold_id] ?? [];
+    const index = vectors.findIndex((v) => v.id === update.vector.id);
+
+    if (index === -1) {
+      store.foothold_attack_vectors[update.vector.foothold_id] = [...vectors, update.vector];
+    } else {
+      vectors[index] = update.vector;
+      store.foothold_attack_vectors[update.vector.foothold_id] = vectors;
+    }
+  });
+}
+
 // Same singleton-guarded pattern as registerRunningTargetHook/
 // registerAttackVectorHook above - loadSessions/loadSessionDetail can be
 // called repeatedly (once per History mount, once per project/filter
@@ -198,6 +258,8 @@ export const useMomosStore = defineStore("momos", {
     running_targets: {},
     project_settings: {},
     attack_vectors: {},
+    footholds: {},
+    foothold_attack_vectors: {},
     sessions: {},
     session_detail: {},
     user_settings: null,
@@ -214,6 +276,10 @@ export const useMomosStore = defineStore("momos", {
       state.project_settings[projectID] ?? null,
     getAttackVectors: (state) => (targetID: string) =>
       state.attack_vectors[targetID] ?? [],
+    getFootholds: (state) => (targetID: string) =>
+      state.footholds[targetID] ?? [],
+    getFootholdAttackVectors: (state) => (footholdID: string) =>
+      state.foothold_attack_vectors[footholdID] ?? [],
     getSessions: (state) => (projectID: string) => state.sessions[projectID] ?? [],
     getSessionDetail: (state) => (sessionID: string) =>
       state.session_detail[sessionID] ?? null,
@@ -384,6 +450,7 @@ export const useMomosStore = defineStore("momos", {
 
       for (const targetId of removedTargetIds) {
         delete this.attack_vectors[targetId];
+        delete this.footholds[targetId];
       }
       for (const sessionId of removedSessionIds) {
         delete this.session_detail[sessionId];
@@ -446,6 +513,7 @@ export const useMomosStore = defineStore("momos", {
 
       this.targets = this.targets.filter((t) => t.id !== targetID);
       delete this.attack_vectors[targetID];
+      delete this.footholds[targetID];
 
       for (const projectID of Object.keys(this.running_targets)) {
         if (this.running_targets[projectID] === targetID) {
@@ -535,6 +603,34 @@ export const useMomosStore = defineStore("momos", {
       }
 
       this.attack_vectors[targetID] = result.data;
+    },
+
+    async loadFootholds(projectID: string, targetID: string) {
+      registerFootholdHook();
+
+      const result = await getTargetFootholds({
+        path: { project_id: projectID, target_id: targetID },
+      });
+
+      if (result.error || result.data === undefined) {
+        throw Error("Could not load footholds: " + targetID);
+      }
+
+      this.footholds[targetID] = result.data;
+    },
+
+    async loadFootholdAttackVectors(projectID: string, targetID: string, footholdID: string) {
+      registerFootholdAttackVectorHook();
+
+      const result = await getFootholdAttackVectors({
+        path: { project_id: projectID, target_id: targetID, foothold_id: footholdID },
+      });
+
+      if (result.error || result.data === undefined) {
+        throw Error("Could not load foothold attack vectors: " + footholdID);
+      }
+
+      this.foothold_attack_vectors[footholdID] = result.data;
     },
 
     /* --- History --- */

@@ -1,13 +1,15 @@
 from src.schemas.agent_run_scheme import AGENT_RUN_ROLES, AgentRunBase
 
 
-def test_agent_run_roles_are_exactly_the_five_known_roles():
+def test_agent_run_roles_are_exactly_the_seven_known_roles():
     assert AGENT_RUN_ROLES == (
         "single_agent",
         "orchestrator",
         "scouting",
         "pentesting",
         "reporting",
+        "foothold_scouting",
+        "foothold_pentesting",
     )
 
 

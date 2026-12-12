@@ -355,3 +355,39 @@ async def test_exec_in_container_timeout_raises_timed_out_error(manager, fake_do
     _, kwargs = manager.container.exec_run.call_args
     assert kwargs["cmd"][:2] == ["/bin/bash", "-c"]
     assert kwargs["cmd"][2].startswith("timeout --kill-after=5 5 ")
+
+
+# --- K1: bundled local-enum script deployment -------------------------------
+
+
+def test_deploy_local_enum_script_puts_the_real_vendored_file_executable(
+    manager, fake_docker_client
+):
+    """Regression guard: linpeas.sh (~1.8MB) is far too large to embed as a
+    single base64 `bash -c` argument the way _TELNETLIB_SHIM_SOURCE's tiny
+    shim is (Linux's MAX_ARG_STRLEN caps a single execve() argument at
+    131072 bytes) - this must go through container.put_archive, never
+    exec_run, or a real deploy would fail with "argument list too long"."""
+    import io
+    import tarfile
+
+    from src.core.kali_integration.kali_manager import (
+        LOCAL_ENUM_SCRIPT_DEPLOY_PATH,
+        LOCAL_ENUM_SCRIPT_SOURCE_PATH,
+    )
+
+    manager.container = fake_docker_client.containers.run.return_value
+
+    manager._deploy_local_enum_script()
+
+    manager.container.exec_run.assert_not_called()
+    manager.container.put_archive.assert_called_once()
+    dest_dir, tar_bytes = manager.container.put_archive.call_args[0]
+    assert dest_dir == "/usr/local/bin"
+
+    with tarfile.open(fileobj=io.BytesIO(tar_bytes)) as tar:
+        member = tar.getmember("local_enum.sh")
+        assert member.mode == 0o755
+        extracted = tar.extractfile(member).read()
+
+    assert extracted == LOCAL_ENUM_SCRIPT_SOURCE_PATH.read_bytes()

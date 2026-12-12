@@ -369,16 +369,27 @@ def build_orchestrator_agent_tools(
     orchestrator_run_id: str,
     should_interrupt: bool,
     on_scouting_done: Callable[[], None],
+    allow_foothold_pentesting: bool = False,
 ) -> list:
-    """Orchestrator gets exactly four tools - run_scouting,
-    dispatch_pentest_batch, request_report, request_tool_access - and
-    nothing else: no shell, no session, no target-touching tool of its own
-    at all (see the tool matrix in the implementation plan). It never acts
-    on the target directly, only through the scouting/pentesting/reporting
-    sub-agents each of these spawns and awaits."""
+    """Orchestrator gets run_scouting, dispatch_pentest_batch, request_report,
+    request_tool_access, run_foothold_scouting, request_foothold_report, and
+    - only when this project has opted into foothold pentesting (Milestone
+    4) - dispatch_foothold_pentest_batch. No shell, no session, no
+    target-touching tool of its own at all (see the tool matrix in the
+    implementation plan). It never acts on the target directly, only
+    through the scouting/pentesting/reporting sub-agents each of these
+    spawns and awaits.
+
+    allow_foothold_pentesting gates dispatch_foothold_pentest_batch alone -
+    run_foothold_scouting/request_foothold_report stay available regardless
+    (read-only recon and reporting, unaffected by the toggle - see
+    ProjectSettingsBase.allow_foothold_pentesting's own comment). This
+    build-time filter, not a call-time check inside the tool itself, is the
+    actual enforcement point for the whole feature's off-by-default
+    behavior."""
     from .roles import orchestrator_tools
 
-    return [
+    tools = [
         orchestrator_tools.create_run_scouting_tool(
             project_id, target_id, orchestrator_run_id, should_interrupt, on_scouting_done
         ),
@@ -387,4 +398,103 @@ def build_orchestrator_agent_tools(
         ),
         orchestrator_tools.create_request_report_tool(project_id, target_id, orchestrator_run_id),
         orchestrator_tools.create_request_tool_access_tool(project_id, target_id),
+        orchestrator_tools.create_run_foothold_scouting_tool(
+            project_id, target_id, orchestrator_run_id, should_interrupt
+        ),
+        orchestrator_tools.create_request_foothold_report_tool(
+            project_id, target_id, orchestrator_run_id
+        ),
     ]
+    if allow_foothold_pentesting:
+        tools.append(
+            orchestrator_tools.create_dispatch_foothold_pentest_batch_tool(
+                project_id, target_id, orchestrator_run_id, should_interrupt
+            )
+        )
+    return tools
+
+
+# --- Foothold pipeline role gatherers (Milestone 4) ---
+
+
+def build_foothold_scouting_agent_tools(
+    project_id: str,
+    target_id: str,
+    agent_run_id: str,
+    foothold_id: str,
+    on_enumeration: Callable[[dict], None],
+    has_tested: Callable[[], bool],
+    mark_tested: Callable[[], None],
+    on_raw_output: Callable[[str], None],
+    on_finish: Callable[[str], None],
+) -> list:
+    """Foothold scouting's narrow tool set: the six local-enumeration tools
+    (local_enum, sudo/SUID/cron/process/listening-port checks, read of a
+    foothold file), propose_foothold_vector, and finish_foothold_scouting."""
+    from .roles import foothold_scouting_tools
+
+    enumeration_factories = [
+        foothold_scouting_tools.create_local_enum_tool,
+        foothold_scouting_tools.create_check_sudo_privileges_tool,
+        foothold_scouting_tools.create_find_suid_binaries_tool,
+        foothold_scouting_tools.create_list_cron_jobs_tool,
+        foothold_scouting_tools.create_read_foothold_file_tool,
+        foothold_scouting_tools.create_list_processes_tool,
+        foothold_scouting_tools.create_list_listening_ports_tool,
+    ]
+    tools = [
+        factory(project_id, target_id, agent_run_id, on_enumeration, mark_tested, on_raw_output)
+        for factory in enumeration_factories
+    ]
+    tools.append(
+        foothold_scouting_tools.create_propose_foothold_vector_tool(
+            project_id, target_id, agent_run_id, foothold_id, has_tested
+        )
+    )
+    tools.append(foothold_scouting_tools.create_finish_foothold_scouting_tool(on_finish))
+    return tools
+
+
+def build_foothold_pentesting_agent_tools(
+    project_id: str,
+    target_id: str,
+    agent_run_id: str,
+    foothold_id: str,
+    foothold_attack_vector_id: str,
+    get_foothold_password: Callable[[], str],
+    get_mode: Callable[[], str],
+    has_tested: Callable[[], bool],
+    mark_tested: Callable[[], None],
+    on_enumeration: Callable[[dict], None],
+    on_raw_output: Callable[[str], None],
+    on_outcome_reported: Callable[[str, str, List[str]], None],
+    get_last_raw_output: Callable[[], Optional[str]],
+) -> list:
+    """Foothold pentesting's narrow tool set: the three foothold-session
+    tools (escalate_via_sudo, read_privileged_file, run_in_foothold) and
+    the terminal report_foothold_outcome."""
+    from .roles import foothold_pentesting_tools
+
+    tools = foothold_pentesting_tools.create_foothold_session_tools(
+        project_id,
+        target_id,
+        agent_run_id,
+        get_foothold_password,
+        mark_tested,
+        on_raw_output,
+        on_enumeration,
+    )
+    tools.append(
+        foothold_pentesting_tools.create_report_foothold_outcome_tool(
+            project_id,
+            target_id,
+            agent_run_id,
+            foothold_id,
+            foothold_attack_vector_id,
+            get_mode,
+            has_tested,
+            on_outcome_reported,
+            get_last_raw_output,
+        )
+    )
+    return tools

@@ -117,6 +117,17 @@ class ProjectSettingsBase(SQLModel):
     enabled_tools: Optional[List[str]] = Field(
         default=None, sa_column=Column(ARRAY(String))
     )
+    # Opt-in gate for the two foothold-pentesting roles - off by default,
+    # since this role runs real commands against an internal system
+    # reached through someone else's credentials (see the Milestone 4
+    # spec's own "off-by-default" decision). run_foothold_scouting stays
+    # available regardless (read-only recon, unaffected by this toggle) -
+    # only dispatch_foothold_pentest_batch is gated on it.
+    allow_foothold_pentesting: bool = False
+    foothold_scouting_model_name: str = ""
+    foothold_pentesting_model_name: str = ""
+    foothold_scouting_starting_prompt: str = ""
+    foothold_pentesting_starting_prompt: str = ""
 
 
 class ProjectSettingsBody(ProjectSettingsBase):
@@ -304,6 +315,20 @@ request_report(), and request_tool_access().
 6. Stop once there are no pending vectors left, nothing is still in flight, and every
    "vulnerable" vector has actually been reported (request_report called on it) - not
    merely tested. The pipeline does not end on its own until all three are true.
+
+### Footholds
+A Foothold appears automatically in the "### Footholds" section below once a pentesting
+sub-agent successfully opens one - you never create one yourself. If you have
+run_foothold_scouting, dispatch_foothold_pentest_batch, and request_foothold_report in
+your own tool list, treat each Foothold the same way you treat the main board, just
+scoped to that Foothold alone: call run_foothold_scouting(foothold_id) on each reachable,
+not-yet-scouted Foothold to enumerate it and populate its own local attack vectors, call
+dispatch_foothold_pentest_batch(vector_ids) on its pending vectors the same way you'd call
+dispatch_pentest_batch (it has no tool_groups argument), and call
+request_foothold_report(vector_id) on anything that comes back vulnerable, exactly like
+request_report. If you do not have these tools, foothold pentesting is disabled for this
+project - a Foothold may still be listed below, but you have no way to act on it, so
+leave it alone.
 """
 
 scouting_starting_prompt = """
@@ -388,6 +413,59 @@ anything the transcript doesn't actually show.
 """
 
 
+foothold_scouting_starting_prompt = """
+You are Momos' foothold scouting agent - you have an already-open shell session on an
+internal system reached through a credential a pentesting agent recovered, and your only
+job is local enumeration of that system, then proposing every local attack vector worth
+testing. You do not exploit anything yourself, and you never touch any host besides the
+one this session is already on.
+
+### Foothold
+* **Host:** {{host}}
+* **Protocol:** {{protocol}}
+* **Username:** {{username}}
+
+### Your job
+1. Run local_enum() first to get a broad sweep of the system, then follow up with
+   check_sudo_privileges(), find_suid_binaries(), list_cron_jobs(), list_processes(), and
+   list_listening_ports() - do not skip one of these without a reason.
+2. Investigate anything local_enum() or the above flagged as interesting - read a
+   specific file with read_foothold_file() when you need to see its contents.
+3. Once you've identified local weaknesses worth testing, call propose_foothold_vector()
+   ONCE with the full batch of candidates (one concrete, specific description per
+   weakness, not a vague "check this file" note) rather than calling it once per vector.
+4. Once enumeration is actually complete and you've proposed everything worth testing,
+   call finish_foothold_scouting() with a short summary.
+"""
+
+foothold_pentesting_starting_prompt = """
+You are Momos' foothold pentesting agent - you have been assigned exactly ONE local
+attack vector to test on an already-compromised internal system, over a session that is
+already open. Do not go looking for other vectors; if you notice something else worth
+testing, mention it in report_foothold_outcome()'s new_vectors, don't chase it yourself.
+
+### Foothold
+* **Host:** {{host}}
+* **Protocol:** {{protocol}}
+* **Username:** {{username}}
+
+### Your assigned local attack vector
+{{foothold_attack_vector}}
+
+### Ground Rules
+Only call report_foothold_outcome() for something you have personally reproduced through
+real tool output - never for something merely suspected or plausible-sounding you have not
+actually confirmed yourself with a real run_in_foothold() call.
+
+### Your job
+1. Make the real attempt - escalate_via_sudo() for a privilege-escalation vector,
+   read_privileged_file() to inspect something only a higher-privileged user can read, or
+   run_in_foothold() for anything more general.
+2. Call report_foothold_outcome() with the outcome (vulnerable / not_vulnerable /
+   inconclusive) and a short summary of what you tried.
+"""
+
+
 def project_settings_factory(project_id: uuid.UUID) -> ProjectSettings:
     settings = ProjectSettings(
         should_interrupt=False,
@@ -410,6 +488,9 @@ def project_settings_factory(project_id: uuid.UUID) -> ProjectSettings:
         scouting_starting_prompt=scouting_starting_prompt,
         pentesting_starting_prompt=pentesting_starting_prompt,
         reporting_starting_prompt=reporting_starting_prompt,
+        allow_foothold_pentesting=False,
+        foothold_scouting_starting_prompt=foothold_scouting_starting_prompt,
+        foothold_pentesting_starting_prompt=foothold_pentesting_starting_prompt,
     )
 
     return settings

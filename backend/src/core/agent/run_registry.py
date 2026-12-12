@@ -31,6 +31,12 @@ from src.core.agent import agent_tools
 from src.schemas.agent_log_scheme import AgentLog, AgentLogResponse, AgentLogType
 from src.schemas.agent_run_scheme import AgentRun, AgentRunResponse, AgentRunState
 from src.schemas.attack_vector_scheme import AttackVector, ResponseAttackVector
+from src.schemas.foothold_scheme import (
+    Foothold,
+    FootholdAttackVector,
+    ResponseFoothold,
+    ResponseFootholdAttackVector,
+)
 from src.schemas.vulnerability_scheme import Vulnerability, ResponseVulnerability
 from src.utils.exceptions import ConnectionSwitchBlockedException
 from src.websocket import (
@@ -39,6 +45,8 @@ from src.websocket import (
     AgentMessage,
     AgentRunTimer,
     AttackVectorUpdate,
+    FootholdAttackVectorUpdate,
+    FootholdUpdate,
     VulnerabilityFound,
 )
 
@@ -213,6 +221,7 @@ async def persist_run_state(
     role: str = "single_agent",
     parent_run_id: Optional[str] = None,
     attack_vector_id: Optional[str] = None,
+    foothold_attack_vector_id: Optional[str] = None,
 ) -> AgentRun:
     """Single_agent mode (agent_run_id=None, role="single_agent" - the
     defaults) keeps using upsert_agent_run's (target_id, role) lookup
@@ -233,6 +242,9 @@ async def persist_run_state(
         role=role,
         parent_run_id=uuid.UUID(parent_run_id) if parent_run_id else None,
         attack_vector_id=uuid.UUID(attack_vector_id) if attack_vector_id else None,
+        foothold_attack_vector_id=(
+            uuid.UUID(foothold_attack_vector_id) if foothold_attack_vector_id else None
+        ),
         session_id=uuid.UUID(session_id) if session_id else None,
     )
 
@@ -255,6 +267,7 @@ async def persist_run_state(
 async def start_sub_run(
     *, project_id: str, target_id: str, role: str, parent_run_id: Optional[str],
     attack_vector_id: Optional[str] = None,
+    foothold_attack_vector_id: Optional[str] = None,
 ) -> AgentRun:
     """Mints a brand-new AgentRun row for one multi_agent sub-run (never
     an update to a previous one - unlike single_agent, a new pentesting/
@@ -277,6 +290,9 @@ async def start_sub_run(
         role=role,
         parent_run_id=uuid.UUID(parent_run_id) if parent_run_id else None,
         attack_vector_id=uuid.UUID(attack_vector_id) if attack_vector_id else None,
+        foothold_attack_vector_id=(
+            uuid.UUID(foothold_attack_vector_id) if foothold_attack_vector_id else None
+        ),
         session_id=uuid.UUID(session_id) if session_id else None,
     )
     saved = await loop.run_in_executor(None, db_manager.add_to_database, run)
@@ -503,6 +519,40 @@ async def broadcast_attack_vector(vector: AttackVector) -> None:
             project_id=str(vector.project_id),
             target_id=str(vector.target_id),
             vector=ResponseAttackVector.model_validate(vector),
+        )
+    )
+
+
+async def broadcast_foothold(foothold: Foothold) -> None:
+    """Pushes one Foothold's current row over the websocket - called by
+    every place in agent_tools/roles/ that creates or updates one
+    (pentesting_tools.open_foothold_session, and the foothold scouting/
+    pentesting agents' own reachability updates) right after its own
+    db_manager.add_foothold/update_foothold call, the same way
+    broadcast_attack_vector already does for AttackVector."""
+    await ws_registry.send_message(
+        FootholdUpdate(
+            type=WsTypes.FootholdUpdate,
+            project_id=str(foothold.project_id),
+            target_id=str(foothold.target_id),
+            foothold=ResponseFoothold.model_validate(foothold),
+        )
+    )
+
+
+async def broadcast_foothold_attack_vector(vector: FootholdAttackVector) -> None:
+    """Pushes one FootholdAttackVector's current row over the websocket -
+    called by every place in agent_tools/roles/ that creates or updates
+    one (foothold_scouting_tools.py's propose_foothold_vector,
+    foothold_pentesting_tools.py's own report_outcome equivalent) right
+    after its own db_manager add/update call, the same way
+    broadcast_attack_vector already does for AttackVector."""
+    await ws_registry.send_message(
+        FootholdAttackVectorUpdate(
+            type=WsTypes.FootholdAttackVectorUpdate,
+            project_id=str(vector.project_id),
+            target_id=str(vector.target_id),
+            vector=ResponseFootholdAttackVector.model_validate(vector),
         )
     )
 

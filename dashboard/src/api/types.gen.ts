@@ -222,6 +222,10 @@ export type AgentRunResponse = {
      */
     attack_vector_id?: string | null;
     /**
+     * Foothold Attack Vector Id
+     */
+    foothold_attack_vector_id?: string | null;
+    /**
      * Session Id
      */
     session_id?: string | null;
@@ -514,6 +518,56 @@ export type DiscoveredHost = {
 };
 
 /**
+ * FootholdAttackVectorUpdate
+ *
+ * Pushed on every FootholdAttackVector create/update (see
+ * run_registry.broadcast_foothold_attack_vector) - mirrors
+ * AttackVectorUpdate's own live-Kanban-view purpose for the attack
+ * vectors proposed from inside an open Foothold session.
+ */
+export type FootholdAttackVectorUpdate = {
+    /**
+     * Type
+     */
+    type: 'FootholdAttackVectorUpdate';
+    error?: WebSocketError | null;
+    /**
+     * Project Id
+     */
+    project_id: string;
+    /**
+     * Target Id
+     */
+    target_id: string;
+    vector: ResponseFootholdAttackVector;
+};
+
+/**
+ * FootholdUpdate
+ *
+ * Pushed on every Foothold create/update (see
+ * run_registry.broadcast_foothold) - mirrors AttackVectorUpdate's own
+ * live-Kanban-view purpose for the Footholds a multi-agent pipeline run
+ * has opened on a target.
+ */
+export type FootholdUpdate = {
+    /**
+     * Type
+     */
+    type: 'FootholdUpdate';
+    error?: WebSocketError | null;
+    /**
+     * Project Id
+     */
+    project_id: string;
+    /**
+     * Target Id
+     */
+    target_id: string;
+    foothold: ResponseFoothold;
+};
+
+/**
  * HTTPValidationError
  */
 export type HttpValidationError = {
@@ -795,7 +849,7 @@ export type OllamaQueueDetails = {
 /**
  * OutboundTraffic
  */
-export type OutboundTraffic = ReceiveCommandOutputMessage | ConsoleSessionCreatedMessage | ConsoleSessionClosedMessage | CreatedKaliUserMessage | KaliCreationStageMessage | KaliContainerActiveMessage | ModelPullingUpdate | AgentMessage | AgentInterruptRequest | AgentRunStatus | AgentRunTimer | AgentContextUsage | AttackVectorUpdate | VulnerabilityFound | TestSessionUpdate;
+export type OutboundTraffic = ReceiveCommandOutputMessage | ConsoleSessionCreatedMessage | ConsoleSessionClosedMessage | CreatedKaliUserMessage | KaliCreationStageMessage | KaliContainerActiveMessage | ModelPullingUpdate | AgentMessage | AgentInterruptRequest | AgentRunStatus | AgentRunTimer | AgentContextUsage | AttackVectorUpdate | VulnerabilityFound | FootholdUpdate | FootholdAttackVectorUpdate | TestSessionUpdate;
 
 /**
  * ProjectRequest
@@ -973,6 +1027,26 @@ export type ProjectSettings = {
      */
     enabled_tools?: Array<string> | null;
     /**
+     * Allow Foothold Pentesting
+     */
+    allow_foothold_pentesting?: boolean;
+    /**
+     * Foothold Scouting Model Name
+     */
+    foothold_scouting_model_name?: string;
+    /**
+     * Foothold Pentesting Model Name
+     */
+    foothold_pentesting_model_name?: string;
+    /**
+     * Foothold Scouting Starting Prompt
+     */
+    foothold_scouting_starting_prompt?: string;
+    /**
+     * Foothold Pentesting Starting Prompt
+     */
+    foothold_pentesting_starting_prompt?: string;
+    /**
      * Project Id
      */
     project_id: string;
@@ -1055,6 +1129,26 @@ export type ProjectSettingsBody = {
      */
     enabled_tools?: Array<string> | null;
     /**
+     * Allow Foothold Pentesting
+     */
+    allow_foothold_pentesting?: boolean;
+    /**
+     * Foothold Scouting Model Name
+     */
+    foothold_scouting_model_name?: string;
+    /**
+     * Foothold Pentesting Model Name
+     */
+    foothold_pentesting_model_name?: string;
+    /**
+     * Foothold Scouting Starting Prompt
+     */
+    foothold_scouting_starting_prompt?: string;
+    /**
+     * Foothold Pentesting Starting Prompt
+     */
+    foothold_pentesting_starting_prompt?: string;
+    /**
      * Project Id
      */
     project_id: string;
@@ -1120,6 +1214,115 @@ export type ResponseAttackVector = {
      * Id
      */
     id: string;
+    /**
+     * Project Id
+     */
+    project_id: string;
+    /**
+     * Target Id
+     */
+    target_id: string;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Updated At
+     */
+    updated_at: string;
+};
+
+/**
+ * Foothold
+ */
+export type ResponseFoothold = {
+    /**
+     * Host
+     */
+    host: string;
+    /**
+     * Protocol
+     */
+    protocol: string;
+    /**
+     * Username
+     */
+    username: string;
+    /**
+     * Scouted
+     */
+    scouted: boolean;
+    /**
+     * Reachable
+     */
+    reachable: boolean;
+    /**
+     * Unreachable Reason
+     */
+    unreachable_reason: string | null;
+    /**
+     * Discovered By Run Id
+     */
+    discovered_by_run_id: string | null;
+    /**
+     * Test Session Id
+     */
+    test_session_id: string | null;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Project Id
+     */
+    project_id: string;
+    /**
+     * Target Id
+     */
+    target_id: string;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Updated At
+     */
+    updated_at: string;
+};
+
+/**
+ * FootholdAttackVector
+ */
+export type ResponseFootholdAttackVector = {
+    /**
+     * Description
+     */
+    description: string;
+    status?: AttackVectorStatus;
+    /**
+     * Discovered By Run Id
+     */
+    discovered_by_run_id?: string | null;
+    /**
+     * Assigned Run Id
+     */
+    assigned_run_id?: string | null;
+    /**
+     * Result Summary
+     */
+    result_summary?: string | null;
+    /**
+     * Linked Vulnerability Id
+     */
+    linked_vulnerability_id?: string | null;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Foothold Id
+     */
+    foothold_id: string;
     /**
      * Project Id
      */
@@ -1663,7 +1866,7 @@ export type WebsocketTrafficSchema = {
 /**
  * OutboundTraffic
  */
-export type OutboundTrafficWritable = ReceiveCommandOutputMessage | ConsoleSessionCreatedMessage | ConsoleSessionClosedMessage | CreatedKaliUserMessage | KaliCreationStageMessage | KaliContainerActiveMessage | ModelPullingUpdate | AgentMessage | AgentInterruptRequest | AgentRunStatus | AgentRunTimer | AgentContextUsage | AttackVectorUpdate | VulnerabilityFoundWritable | TestSessionUpdate;
+export type OutboundTrafficWritable = ReceiveCommandOutputMessage | ConsoleSessionCreatedMessage | ConsoleSessionClosedMessage | CreatedKaliUserMessage | KaliCreationStageMessage | KaliContainerActiveMessage | ModelPullingUpdate | AgentMessage | AgentInterruptRequest | AgentRunStatus | AgentRunTimer | AgentContextUsage | AttackVectorUpdate | VulnerabilityFoundWritable | FootholdUpdate | FootholdAttackVectorUpdate | TestSessionUpdate;
 
 /**
  * ResponseVulnerability
@@ -2700,6 +2903,82 @@ export type GetTargetAttackVectorsResponses = {
 
 export type GetTargetAttackVectorsResponse = GetTargetAttackVectorsResponses[keyof GetTargetAttackVectorsResponses];
 
+export type GetTargetFootholdsData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+        /**
+         * Target Id
+         */
+        target_id: string;
+    };
+    query?: never;
+    url: '/api/project/{project_id}/target/{target_id}/footholds';
+};
+
+export type GetTargetFootholdsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetTargetFootholdsError = GetTargetFootholdsErrors[keyof GetTargetFootholdsErrors];
+
+export type GetTargetFootholdsResponses = {
+    /**
+     * Response Gettargetfootholds
+     *
+     * Successful Response
+     */
+    200: Array<ResponseFoothold>;
+};
+
+export type GetTargetFootholdsResponse = GetTargetFootholdsResponses[keyof GetTargetFootholdsResponses];
+
+export type GetFootholdAttackVectorsData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+        /**
+         * Target Id
+         */
+        target_id: string;
+        /**
+         * Foothold Id
+         */
+        foothold_id: string;
+    };
+    query?: never;
+    url: '/api/project/{project_id}/target/{target_id}/footholds/{foothold_id}/attack_vectors';
+};
+
+export type GetFootholdAttackVectorsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetFootholdAttackVectorsError = GetFootholdAttackVectorsErrors[keyof GetFootholdAttackVectorsErrors];
+
+export type GetFootholdAttackVectorsResponses = {
+    /**
+     * Response Getfootholdattackvectors
+     *
+     * Successful Response
+     */
+    200: Array<ResponseFootholdAttackVector>;
+};
+
+export type GetFootholdAttackVectorsResponse = GetFootholdAttackVectorsResponses[keyof GetFootholdAttackVectorsResponses];
+
 export type GetAllVulnerabilitiesInProjectData = {
     body?: never;
     path: {
@@ -2924,6 +3203,38 @@ export type GetTestSessionAttackVectorsResponses = {
 };
 
 export type GetTestSessionAttackVectorsResponse = GetTestSessionAttackVectorsResponses[keyof GetTestSessionAttackVectorsResponses];
+
+export type GetTestSessionFootholdsData = {
+    body?: never;
+    path: {
+        /**
+         * Session Id
+         */
+        session_id: string;
+    };
+    query?: never;
+    url: '/api/session/{session_id}/footholds';
+};
+
+export type GetTestSessionFootholdsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetTestSessionFootholdsError = GetTestSessionFootholdsErrors[keyof GetTestSessionFootholdsErrors];
+
+export type GetTestSessionFootholdsResponses = {
+    /**
+     * Response Gettestsessionfootholds
+     *
+     * Successful Response
+     */
+    200: Array<ResponseFoothold>;
+};
+
+export type GetTestSessionFootholdsResponse = GetTestSessionFootholdsResponses[keyof GetTestSessionFootholdsResponses];
 
 export type GetTestSessionRunsData = {
     body?: never;

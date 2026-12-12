@@ -9,7 +9,8 @@ pure helpers underneath them (_safe_shell_word, _parse_nmap_output, ...)
 are covered by test_agent_tools_helpers.py, not here.
 
 build_agent_tools itself and the build_*_agent_tools role gatherers are
-out of scope: every factory below is called directly with hand-built
+out of scope (the foothold builders at the end of this file are the one
+exception): every factory below is called directly with hand-built
 callbacks, never through build_agent_tools - that keeps roles/ (a
 different, parallel task's scope) out of the import graph entirely.
 
@@ -2049,3 +2050,62 @@ class TestCreateVulnerabilityTool:
             await _invoke(
                 tool, proof_of_concept="y", cvss4_vector=agent_tools.CVSS4_EXAMPLE_VECTOR
             )
+
+
+class TestFootholdBuilders:
+    def test_foothold_scouting_builder_assembles_all_nine_scouting_tools(self):
+        from src.core.agent.agent_tools.builders import build_foothold_scouting_agent_tools
+        from src.core.agent.agent_tools.roles import foothold_scouting_tools as scouting
+
+        tools = build_foothold_scouting_agent_tools(
+            "proj1",
+            "target1",
+            "run1",
+            "foothold1",
+            MagicMock(),
+            MagicMock(),
+            MagicMock(),
+            MagicMock(),
+            MagicMock(),
+        )
+
+        assert len(tools) == 9
+        assert {t.name for t in tools} == {
+            scouting.LOCAL_ENUM_TOOL_NAME,
+            scouting.CHECK_SUDO_PRIVILEGES_TOOL_NAME,
+            scouting.FIND_SUID_BINARIES_TOOL_NAME,
+            scouting.LIST_CRON_JOBS_TOOL_NAME,
+            scouting.READ_FOOTHOLD_FILE_TOOL_NAME,
+            scouting.LIST_PROCESSES_TOOL_NAME,
+            scouting.LIST_LISTENING_PORTS_TOOL_NAME,
+            scouting.PROPOSE_FOOTHOLD_VECTOR_TOOL_NAME,
+            scouting.FINISH_FOOTHOLD_SCOUTING_TOOL_NAME,
+        }
+
+    def test_foothold_pentesting_builder_assembles_session_tools_and_outcome_report(self):
+        from src.core.agent.agent_tools.builders import build_foothold_pentesting_agent_tools
+        from src.core.agent.agent_tools.roles import foothold_pentesting_tools as pentesting
+
+        tools = build_foothold_pentesting_agent_tools(
+            "proj1",
+            "target1",
+            "run1",
+            "foothold1",
+            "vector1",
+            MagicMock(),
+            MagicMock(),
+            MagicMock(),
+            MagicMock(),
+            MagicMock(),
+            MagicMock(),
+            MagicMock(),
+            MagicMock(),
+        )
+
+        assert len(tools) == 4
+        assert {t.name for t in tools} == {
+            pentesting.ESCALATE_VIA_SUDO_TOOL_NAME,
+            pentesting.READ_PRIVILEGED_FILE_TOOL_NAME,
+            pentesting.RUN_IN_FOOTHOLD_TOOL_NAME,
+            pentesting.REPORT_FOOTHOLD_OUTCOME_TOOL_NAME,
+        }

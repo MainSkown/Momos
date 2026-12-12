@@ -2,7 +2,13 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel
 from src.core import db_manager
-from src.schemas import AgentLogResponse, AgentRunResponse, ResponseAttackVector
+from src.schemas import (
+    AgentLogResponse,
+    AgentRunResponse,
+    ResponseAttackVector,
+    ResponseFoothold,
+    ResponseFootholdAttackVector,
+)
 from src.services import AgentService
 from src.utils.exceptions import (
     ProjectDoesNotExistException,
@@ -243,4 +249,51 @@ def get_target_attack_vectors(project_id: str, target_id: str):
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Could not fetch attack vectors",
+        )
+
+
+@router.get(
+    "/project/{project_id}/target/{target_id}/footholds",
+    response_model=list[ResponseFoothold],
+    operation_id="GetTargetFootholds",
+)
+def get_target_footholds(project_id: str, target_id: str):
+    """The Footholds board's initial load for this target - live updates
+    after that arrive via the FootholdUpdate websocket message (see
+    run_registry.broadcast_foothold), not polling."""
+    try:
+        return AgentService.get_footholds(project_id, target_id)
+    except (ProjectDoesNotExistException, TargetDoesNotExistException) as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(e),
+        )
+    except Exception as e:
+        print(f"Could not fetch footholds: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Could not fetch footholds",
+        )
+
+
+@router.get(
+    "/project/{project_id}/target/{target_id}/footholds/{foothold_id}/attack_vectors",
+    response_model=list[ResponseFootholdAttackVector],
+    operation_id="GetFootholdAttackVectors",
+)
+def get_foothold_attack_vectors(project_id: str, target_id: str, foothold_id: str):
+    """A single Foothold's own local attack-vector sub-list - live updates
+    arrive via the FootholdAttackVectorUpdate websocket message."""
+    try:
+        return AgentService.get_foothold_attack_vectors(project_id, target_id, foothold_id)
+    except (ProjectDoesNotExistException, TargetDoesNotExistException) as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(e),
+        )
+    except Exception as e:
+        print(f"Could not fetch foothold attack vectors: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Could not fetch foothold attack vectors",
         )

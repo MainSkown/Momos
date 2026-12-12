@@ -27,6 +27,8 @@ from src.core.kali_integration import kali_registry
 from src.schemas.agent_run_scheme import AgentRunState
 from src.schemas.attack_vector_scheme import AttackVectorStatus
 from src.schemas.project_scheme import (
+    foothold_pentesting_starting_prompt as default_foothold_pentesting_prompt,
+    foothold_scouting_starting_prompt as default_foothold_scouting_prompt,
     pentesting_starting_prompt as default_pentesting_prompt,
     reporting_starting_prompt as default_reporting_prompt,
     scouting_starting_prompt as default_scouting_prompt,
@@ -37,6 +39,9 @@ RUN_SCOUTING_TOOL_NAME = "run_scouting"
 DISPATCH_PENTEST_BATCH_TOOL_NAME = "dispatch_pentest_batch"
 REQUEST_REPORT_TOOL_NAME = "request_report"
 REQUEST_TOOL_ACCESS_TOOL_NAME = "request_tool_access"
+RUN_FOOTHOLD_SCOUTING_TOOL_NAME = "run_foothold_scouting"
+DISPATCH_FOOTHOLD_PENTEST_BATCH_TOOL_NAME = "dispatch_foothold_pentest_batch"
+REQUEST_FOOTHOLD_REPORT_TOOL_NAME = "request_foothold_report"
 
 # dispatch_pentest_batch (and, less critically, run_scouting) write new
 # AttackVector rows and move existing ones to "testing" - request_report
@@ -52,8 +57,10 @@ WRITER_TOOL_NAMES = {
     RUN_SCOUTING_TOOL_NAME,
     DISPATCH_PENTEST_BATCH_TOOL_NAME,
     REQUEST_TOOL_ACCESS_TOOL_NAME,
+    RUN_FOOTHOLD_SCOUTING_TOOL_NAME,
+    DISPATCH_FOOTHOLD_PENTEST_BATCH_TOOL_NAME,
 }
-READER_TOOL_NAMES = {REQUEST_REPORT_TOOL_NAME}
+READER_TOOL_NAMES = {REQUEST_REPORT_TOOL_NAME, REQUEST_FOOTHOLD_REPORT_TOOL_NAME}
 # run_scouting/dispatch_pentest_batch/request_report never touch the
 # target directly (see this module's own docstring) - only the sub-agents
 # they spawn do, and each of those surfaces its OWN interrupt need through
@@ -88,6 +95,7 @@ async def _drain_sub_agent(
     role: str,
     parent_run_id: Optional[str] = None,
     attack_vector_id: Optional[str] = None,
+    foothold_attack_vector_id: Optional[str] = None,
 ) -> None:
     """Shared consumption loop for every sub-agent this role spawns -
     persists/broadcasts every real message exactly like agent_service.py's
@@ -133,6 +141,7 @@ async def _drain_sub_agent(
                     role=role,
                     parent_run_id=parent_run_id,
                     attack_vector_id=attack_vector_id,
+                    foothold_attack_vector_id=foothold_attack_vector_id,
                 )
 
                 await ws_registry.send_message(
@@ -675,3 +684,385 @@ def create_request_report_tool(project_id: str, target_id: str, orchestrator_run
         )
 
     return request_report
+
+
+# --- Foothold pipeline tools (Milestone 4) ---
+# run_foothold_scouting/dispatch_foothold_pentest_batch/request_foothold_report
+# mirror run_scouting/dispatch_pentest_batch/request_report above almost
+# line-for-line, operating on Foothold/FootholdAttackVector rows instead of
+# Target/AttackVector ones. run_foothold_scouting and request_foothold_report
+# are unaffected by the project's allow_foothold_pentesting toggle (read-only
+# recon and reporting) - only dispatch_foothold_pentest_batch is gated on it,
+# at build time, in build_orchestrator_agent_tools (see builders.py).
+
+
+def create_run_foothold_scouting_tool(
+    project_id: str,
+    target_id: str,
+    orchestrator_run_id: str,
+    should_interrupt: bool,
+):
+    @tool(RUN_FOOTHOLD_SCOUTING_TOOL_NAME)
+    async def run_foothold_scouting(foothold_id: str) -> str:
+        """Runs the foothold scouting sub-agent once against one already-
+        discovered Foothold - local enumeration of that already-
+        compromised host, then a batch of candidate local attack vectors
+        proposed. Call this once per Foothold before dispatching any
+        foothold pentesting against it; calling it again later just
+        re-enumerates (harmless, but wasteful).
+
+        Args:
+            foothold_id: The Foothold id to enumerate.
+        """
+        from src.core.agent.roles.agents import foothold_scouting_agent as foothold_scouting_mod
+
+        loop = asyncio.get_running_loop()
+        foothold, project_settings = await asyncio.gather(
+            loop.run_in_executor(None, db_manager.get_foothold, foothold_id),
+            loop.run_in_executor(None, db_manager.get_project_settings, project_id),
+        )
+        if foothold is None or str(foothold.target_id) != str(target_id):
+            return f"{foothold_id}: not found."
+
+        model_name = (
+            project_settings.foothold_scouting_model_name or project_settings.base_model_name
+        )
+        reasoning, context_window = await common.resolve_model_capabilities(
+            model_name, project_settings.max_context_window
+        )
+
+        run = await run_registry.start_sub_run(
+            project_id=project_id,
+            target_id=target_id,
+            role="foothold_scouting",
+            parent_run_id=orchestrator_run_id,
+        )
+        agent_run_id = str(run.id)
+        stop_event = asyncio.Event()
+        run_registry.stop_events[agent_run_id] = stop_event
+
+        try:
+            agent = foothold_scouting_mod.FootholdScoutingAgent(
+                model_name=model_name,
+                checkpointer=agent_checkpointer.checkpointer,
+                project_id=project_id,
+                target_id=target_id,
+                agent_run_id=agent_run_id,
+                foothold_id=foothold_id,
+                reasoning=reasoning,
+                context_window=context_window,
+            )
+            prompt_template = (
+                project_settings.foothold_scouting_starting_prompt or ""
+            ).strip() or default_foothold_scouting_prompt
+            rendered_prompt = common.render_foothold_prompt(prompt_template, foothold)
+
+            await _drain_sub_agent(
+                agent.start_agent(
+                    start_prompt=rendered_prompt,
+                    thread_id=f"{target_id}:{agent_run_id}",
+                    should_interrupt=should_interrupt,
+                    stop_event=stop_event,
+                ),
+                project_id=project_id,
+                target_id=target_id,
+                agent_run_id=agent_run_id,
+                role="foothold_scouting",
+                parent_run_id=orchestrator_run_id,
+            )
+        finally:
+            manager = await kali_registry.get_manager_if_exists(project_id)
+            if manager is not None:
+                await manager.close_sessions_for_run(target_id, agent_run_id)
+
+            await run_registry.persist_run_state(
+                project_id=project_id,
+                target_id=target_id,
+                status=AgentRunState.FINISHED,
+                remaining_seconds=0,
+                agent_run_id=agent_run_id,
+                role="foothold_scouting",
+                parent_run_id=orchestrator_run_id,
+            )
+            run_registry.cleanup_sub_run(target_id, agent_run_id)
+
+        foothold.scouted = True
+        foothold = await loop.run_in_executor(None, db_manager.update_foothold, foothold)
+        await run_registry.broadcast_foothold(foothold)
+
+        vectors = await loop.run_in_executor(
+            None, db_manager.get_foothold_attack_vectors_for_foothold, foothold_id
+        )
+        pending_count = sum(1 for v in vectors if v.status == AttackVectorStatus.PENDING)
+        return (
+            f"Foothold scouting finished: {agent.finish_summary or '(no summary given)'} "
+            f"{pending_count} foothold attack vector(s) now pending."
+        )
+
+    return run_foothold_scouting
+
+
+def create_dispatch_foothold_pentest_batch_tool(
+    project_id: str,
+    target_id: str,
+    orchestrator_run_id: str,
+    should_interrupt: bool,
+):
+    @tool(DISPATCH_FOOTHOLD_PENTEST_BATCH_TOOL_NAME)
+    async def dispatch_foothold_pentest_batch(vector_ids: List[str]) -> str:
+        """Spawns one foothold pentesting sub-agent per FootholdAttackVector
+        id given, runs them CONCURRENTLY (bounded by this project's
+        max_concurrent_agents - the same global budget dispatch_pentest_batch
+        draws from, not a separate pool), waits for every one of them to
+        finish, and returns each one's final outcome. Only pass ids of
+        currently "pending" foothold attack vectors.
+
+        Args:
+            vector_ids: One or more pending FootholdAttackVector ids to test now.
+        """
+        from src.core.agent.roles.agents import foothold_pentesting_agent as foothold_pentesting_mod
+
+        loop = asyncio.get_running_loop()
+        project_settings = await loop.run_in_executor(
+            None, db_manager.get_project_settings, project_id
+        )
+        max_concurrent_agents = project_settings.max_concurrent_agents
+        model_name = (
+            project_settings.foothold_pentesting_model_name or project_settings.base_model_name
+        )
+        prompt_template = (
+            project_settings.foothold_pentesting_starting_prompt or ""
+        ).strip() or default_foothold_pentesting_prompt
+
+        async def run_one(vector_id: str) -> str:
+            vector = await loop.run_in_executor(
+                None, db_manager.get_foothold_attack_vector, vector_id
+            )
+            if vector is None or str(vector.target_id) != str(target_id):
+                return f"{vector_id}: not found - skipped."
+            # TESTING is also accepted, not just PENDING - same resume-after-
+            # abandonment reasoning as dispatch_pentest_batch's own run_one.
+            if vector.status not in (AttackVectorStatus.PENDING, AttackVectorStatus.TESTING):
+                return f"{vector_id}: not pending/testing (status={vector.status}) - skipped."
+
+            await run_registry.acquire_agent_slot(project_id, max_concurrent_agents)
+            agent_run_id = None
+            agent = None
+            error: Optional[Exception] = None
+            try:
+                run = await run_registry.start_sub_run(
+                    project_id=project_id,
+                    target_id=target_id,
+                    role="foothold_pentesting",
+                    parent_run_id=orchestrator_run_id,
+                    foothold_attack_vector_id=vector_id,
+                )
+                agent_run_id = str(run.id)
+                vector.status = AttackVectorStatus.TESTING
+                vector.assigned_run_id = run.id
+                vector = await loop.run_in_executor(
+                    None, db_manager.update_foothold_attack_vector, vector
+                )
+                await run_registry.broadcast_foothold_attack_vector(vector)
+
+                stop_event = asyncio.Event()
+                run_registry.stop_events[agent_run_id] = stop_event
+
+                reasoning, context_window = await common.resolve_model_capabilities(
+                    model_name, project_settings.max_context_window
+                )
+                agent = foothold_pentesting_mod.FootholdPentestingAgent(
+                    model_name=model_name,
+                    checkpointer=agent_checkpointer.checkpointer,
+                    project_id=project_id,
+                    target_id=target_id,
+                    agent_run_id=agent_run_id,
+                    foothold_id=vector.foothold_id,
+                    foothold_attack_vector_id=vector_id,
+                    foothold_attack_vector_description=vector.description,
+                    reasoning=reasoning,
+                    context_window=context_window,
+                )
+                foothold = await loop.run_in_executor(
+                    None, db_manager.get_foothold, vector.foothold_id
+                )
+                rendered_prompt = common.render_foothold_prompt(
+                    prompt_template, foothold, foothold_attack_vector=vector.description
+                )
+                await _drain_sub_agent(
+                    agent.start_agent(
+                        start_prompt=rendered_prompt,
+                        thread_id=f"{target_id}:{agent_run_id}",
+                        should_interrupt=should_interrupt,
+                        stop_event=stop_event,
+                    ),
+                    project_id=project_id,
+                    target_id=target_id,
+                    agent_run_id=agent_run_id,
+                    role="foothold_pentesting",
+                    parent_run_id=orchestrator_run_id,
+                    foothold_attack_vector_id=vector_id,
+                )
+            except Exception as e:
+                # Caught here, not left to propagate - same reasoning as
+                # dispatch_pentest_batch's own run_one.
+                print(
+                    f"dispatch_foothold_pentest_batch: foothold pentesting sub-run for "
+                    f"{vector_id} failed: {e}"
+                )
+                error = e
+            finally:
+                if agent_run_id is not None:
+                    try:
+                        manager = await kali_registry.get_manager_if_exists(project_id)
+                        if manager is not None:
+                            await manager.close_sessions_for_run(target_id, agent_run_id)
+
+                        await run_registry.persist_run_state(
+                            project_id=project_id,
+                            target_id=target_id,
+                            status=AgentRunState.FINISHED,
+                            remaining_seconds=0,
+                            agent_run_id=agent_run_id,
+                            role="foothold_pentesting",
+                            parent_run_id=orchestrator_run_id,
+                            foothold_attack_vector_id=vector_id,
+                        )
+                        run_registry.cleanup_sub_run(target_id, agent_run_id)
+                    except Exception as persist_error:
+                        print(
+                            "dispatch_foothold_pentest_batch: failed to persist/"
+                            f"clean up run state for {agent_run_id}: {persist_error}"
+                        )
+                await run_registry.release_agent_slot(project_id)
+
+            if error is not None:
+                return f"{vector_id}: foothold pentesting sub-run failed before reporting an outcome: {error}"
+
+            refreshed = await loop.run_in_executor(
+                None, db_manager.get_foothold_attack_vector, vector_id
+            )
+            outcome = agent.outcome or {}
+            summary = outcome.get("summary") or agent.finish_summary or "(no outcome reported)"
+            return f"{vector_id} [{refreshed.status}]: {summary}"
+
+        unique_vector_ids = list(dict.fromkeys(vector_ids))
+        results = await asyncio.gather(*(run_one(vid) for vid in unique_vector_ids))
+        return "\n".join(results)
+
+    return dispatch_foothold_pentest_batch
+
+
+def create_request_foothold_report_tool(
+    project_id: str, target_id: str, orchestrator_run_id: str
+):
+    @tool(REQUEST_FOOTHOLD_REPORT_TOOL_NAME)
+    async def request_foothold_report(vector_id: str) -> str:
+        """Spawns the reporting sub-agent for one foothold attack vector
+        that tested vulnerable, writing a real Vulnerability record from
+        that foothold pentesting run's own full, real transcript - never
+        from this role's own paraphrase. Only call this for a vector whose
+        status is "tested_vulnerable" and that hasn't already been
+        reported.
+
+        Args:
+            vector_id: The FootholdAttackVector id to write a report for.
+        """
+        from src.core.agent.roles.agents import reporting_agent as reporting_mod
+
+        loop = asyncio.get_running_loop()
+        vector = await loop.run_in_executor(
+            None, db_manager.get_foothold_attack_vector, vector_id
+        )
+        if vector is None or str(vector.target_id) != str(target_id):
+            return f"{vector_id}: not found."
+        if vector.status != AttackVectorStatus.TESTED_VULNERABLE:
+            return f"{vector_id}: status is {vector.status}, not tested_vulnerable - nothing to report."
+        if vector.linked_vulnerability_id is not None:
+            return f"{vector_id}: already reported (vulnerability {vector.linked_vulnerability_id})."
+        if vector.assigned_run_id is None:
+            return f"{vector_id}: has no assigned pentesting run to read a transcript from."
+
+        pentesting_logs = await loop.run_in_executor(
+            None, db_manager.get_agent_logs_for_run, vector.assigned_run_id
+        )
+        project_settings = await loop.run_in_executor(
+            None, db_manager.get_project_settings, project_id
+        )
+        model_name = project_settings.reporting_model_name or project_settings.base_model_name
+        reasoning, context_window = await common.resolve_model_capabilities(
+            model_name, project_settings.max_context_window
+        )
+
+        run = await run_registry.start_sub_run(
+            project_id=project_id,
+            target_id=target_id,
+            role="reporting",
+            parent_run_id=orchestrator_run_id,
+            foothold_attack_vector_id=vector_id,
+        )
+        agent_run_id = str(run.id)
+        stop_event = asyncio.Event()
+        run_registry.stop_events[agent_run_id] = stop_event
+
+        try:
+            agent = reporting_mod.ReportingAgent(
+                model_name=model_name,
+                checkpointer=agent_checkpointer.checkpointer,
+                project_id=project_id,
+                target_id=target_id,
+                agent_run_id=agent_run_id,
+                attack_vector_id=vector_id,
+                pentesting_logs=pentesting_logs,
+                reasoning=reasoning,
+                context_window=context_window,
+            )
+            prompt = (
+                project_settings.reporting_starting_prompt or ""
+            ).strip() or default_reporting_prompt
+
+            await _drain_sub_agent(
+                agent.start_agent(
+                    start_prompt=prompt,
+                    thread_id=f"{target_id}:{agent_run_id}",
+                    stop_event=stop_event,
+                ),
+                project_id=project_id,
+                target_id=target_id,
+                agent_run_id=agent_run_id,
+                role="reporting",
+                parent_run_id=orchestrator_run_id,
+                foothold_attack_vector_id=vector_id,
+            )
+        finally:
+            manager = await kali_registry.get_manager_if_exists(project_id)
+            if manager is not None:
+                await manager.close_sessions_for_run(target_id, agent_run_id)
+
+            await run_registry.persist_run_state(
+                project_id=project_id,
+                target_id=target_id,
+                status=AgentRunState.FINISHED,
+                remaining_seconds=0,
+                agent_run_id=agent_run_id,
+                role="reporting",
+                parent_run_id=orchestrator_run_id,
+                foothold_attack_vector_id=vector_id,
+            )
+            run_registry.cleanup_sub_run(target_id, agent_run_id)
+
+        if agent.created_vulnerability is None:
+            return f"{vector_id}: reporting did not produce a vulnerability within its turn limit."
+
+        vector.linked_vulnerability_id = agent.created_vulnerability.id
+        vector = await loop.run_in_executor(
+            None, db_manager.update_foothold_attack_vector, vector
+        )
+        await run_registry.broadcast_foothold_attack_vector(vector)
+
+        return (
+            f"{vector_id}: recorded vulnerability '{agent.created_vulnerability.name}' "
+            f"(CVSS v4.0 score {agent.created_vulnerability.cvss4_score})."
+        )
+
+    return request_foothold_report

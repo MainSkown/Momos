@@ -7,6 +7,8 @@ from src.schemas import (
     AgentRunResponse,
     KaliCreationStage,
     ResponseAttackVector,
+    ResponseFoothold,
+    ResponseFootholdAttackVector,
     ResponseVulnerability,
     TestSessionResponse,
 )
@@ -37,6 +39,8 @@ class WsTypes(str, Enum):
     AttackVectorUpdate = "AttackVectorUpdate"
     TestSessionUpdate = "TestSessionUpdate"
     VulnerabilityFound = "VulnerabilityFound"
+    FootholdUpdate = "FootholdUpdate"
+    FootholdAttackVectorUpdate = "FootholdAttackVectorUpdate"
 
 class WebSocketMessage(BaseModel):
     type: Literal[WsTypes.WebSocketMessage]
@@ -220,6 +224,26 @@ class VulnerabilityFound(OutboundMessage):
     target_id: str
     type: Literal[WsTypes.VulnerabilityFound]
     vulnerability: ResponseVulnerability
+
+class FootholdUpdate(OutboundMessage):
+    """Pushed on every Foothold create/update (see
+    run_registry.broadcast_foothold) - mirrors AttackVectorUpdate's own
+    live-Kanban-view purpose for the Footholds a multi-agent pipeline run
+    has opened on a target."""
+    project_id: str
+    target_id: str
+    type: Literal[WsTypes.FootholdUpdate]
+    foothold: ResponseFoothold
+
+class FootholdAttackVectorUpdate(OutboundMessage):
+    """Pushed on every FootholdAttackVector create/update (see
+    run_registry.broadcast_foothold_attack_vector) - mirrors
+    AttackVectorUpdate's own live-Kanban-view purpose for the attack
+    vectors proposed from inside an open Foothold session."""
+    project_id: str
+    target_id: str
+    type: Literal[WsTypes.FootholdAttackVectorUpdate]
+    vector: ResponseFootholdAttackVector
 
 class TestSessionUpdate(OutboundMessage):
     """Pushed whenever a TestSession is created or its outcome/ended_at/

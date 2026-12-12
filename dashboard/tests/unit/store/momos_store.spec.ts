@@ -13,6 +13,8 @@ vi.mock("@/api", () => ({
   downloadOllamaModel: vi.fn(),
   isProjectAgentRunning: vi.fn(),
   getTargetAttackVectors: vi.fn(),
+  getTargetFootholds: vi.fn(),
+  getFootholdAttackVectors: vi.fn(),
   getProjectTestSessions: vi.fn(),
   getTestSession: vi.fn(),
   deleteTestSession: vi.fn(),
@@ -37,9 +39,11 @@ import {
   deleteTarget,
   discoverProjectHosts,
   getAcknowledgmentStatus,
+  getFootholdAttackVectors,
   getOllamaDownloadQueueDetails,
   getOllamaConnection,
   getProjectScope,
+  getTargetFootholds,
   getUserSettings,
   postProject,
   postTarget,
@@ -229,6 +233,7 @@ describe("deleteProject", () => {
     store.sessions[pid] = [{ id: sid, project_id: pid, target_id: tid } as never];
     store.running_targets[pid] = tid;
     store.attack_vectors[tid] = [{ id: "vec-1" } as never];
+    store.footholds[tid] = [{ id: "fh-1", target_id: tid } as never];
     store.session_detail[sid] = { id: sid } as never;
 
     await store.deleteProject(pid);
@@ -238,6 +243,7 @@ describe("deleteProject", () => {
     expect(store.sessions[pid]).toBeUndefined();
     expect(store.running_targets[pid]).toBeUndefined();
     expect(store.attack_vectors[tid]).toBeUndefined();
+    expect(store.footholds[tid]).toBeUndefined();
     expect(store.session_detail[sid]).toBeUndefined();
   });
 });
@@ -252,12 +258,64 @@ describe("deleteTarget", () => {
     store.targets = [makeTarget({ id: tid, project_id: pid })];
     store.running_targets[pid] = tid;
     store.attack_vectors[tid] = [{ id: "vec-1" } as never];
+    store.footholds[tid] = [{ id: "fh-1", target_id: tid } as never];
 
     await store.deleteTarget(tid);
 
     expect(store.targets).toEqual([]);
     expect(store.running_targets[pid]).toBeNull();
     expect(store.attack_vectors[tid]).toBeUndefined();
+    expect(store.footholds[tid]).toBeUndefined();
+  });
+});
+
+describe("loadFootholds", () => {
+  it("registers the FootholdUpdate hook once across repeated loads, and upserts footholds by id on update", async () => {
+    const first = { id: "fh-1", target_id: "target-1", label: "first" };
+    vi.mocked(getTargetFootholds).mockResolvedValue({ data: [first] } as never);
+    const store = useMomosStore();
+
+    await store.loadFootholds("proj-1", "target-1");
+    await store.loadFootholds("proj-1", "target-1");
+
+    const hookCalls = vi
+      .mocked(useWebSocketClient().add_hook)
+      .mock.calls.filter((call) => call[0] === "FootholdUpdate");
+    expect(hookCalls).toHaveLength(1);
+
+    const [, handler] = hookCalls[0]!;
+    const second = { id: "fh-2", target_id: "target-1", label: "second" };
+    handler({ type: "FootholdUpdate", project_id: "proj-1", target_id: "target-1", foothold: second } as never);
+    expect(store.footholds["target-1"]).toEqual([first, second]);
+
+    const replacement = { id: "fh-1", target_id: "target-1", label: "updated" };
+    handler({ type: "FootholdUpdate", project_id: "proj-1", target_id: "target-1", foothold: replacement } as never);
+    expect(store.footholds["target-1"]).toEqual([replacement, second]);
+  });
+});
+
+describe("loadFootholdAttackVectors", () => {
+  it("registers the FootholdAttackVectorUpdate hook once, and keys/upserts vectors by foothold_id and vector id", async () => {
+    const first = { id: "v-1", foothold_id: "fh-1", title: "first" };
+    vi.mocked(getFootholdAttackVectors).mockResolvedValue({ data: [first] } as never);
+    const store = useMomosStore();
+
+    await store.loadFootholdAttackVectors("proj-1", "target-1", "fh-1");
+    await store.loadFootholdAttackVectors("proj-1", "target-1", "fh-1");
+
+    const hookCalls = vi
+      .mocked(useWebSocketClient().add_hook)
+      .mock.calls.filter((call) => call[0] === "FootholdAttackVectorUpdate");
+    expect(hookCalls).toHaveLength(1);
+
+    const [, handler] = hookCalls[0]!;
+    const second = { id: "v-2", foothold_id: "fh-1", title: "second" };
+    handler({ type: "FootholdAttackVectorUpdate", project_id: "proj-1", target_id: "target-1", vector: second } as never);
+    expect(store.foothold_attack_vectors["fh-1"]).toEqual([first, second]);
+
+    const replacement = { id: "v-1", foothold_id: "fh-1", title: "updated" };
+    handler({ type: "FootholdAttackVectorUpdate", project_id: "proj-1", target_id: "target-1", vector: replacement } as never);
+    expect(store.foothold_attack_vectors["fh-1"]).toEqual([replacement, second]);
   });
 });
 

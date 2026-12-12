@@ -8,6 +8,7 @@ from src.schemas import (
     AgentLogType,
     DEFAULT_LOG_PAGE_SIZE,
     ResponseAttackVector,
+    ResponseFoothold,
     TestSessionDetailResponse,
     TestSessionOutcome,
     TestSessionResponse,
@@ -87,6 +88,23 @@ def get_test_session_attack_vectors(session_id: str):
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Could not fetch session attack vectors: {session_id}",
+        )
+
+
+@router.get(
+    "/session/{session_id}/footholds",
+    response_model=List[ResponseFoothold],
+    operation_id="GetTestSessionFootholds",
+)
+def get_test_session_footholds(session_id: str):
+    try:
+        return TestSessionService.get_session_footholds(session_id)
+    except SessionDoesNotExistException as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Could not fetch session footholds: {session_id}",
         )
 
 

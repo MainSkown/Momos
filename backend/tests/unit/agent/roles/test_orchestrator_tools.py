@@ -18,7 +18,13 @@ import pytest
 from langgraph.prebuilt import ToolNode
 
 from src.core.agent.roles import common
-from src.core.agent.roles.agents import pentesting_agent, reporting_agent, scouting_agent
+from src.core.agent.roles.agents import (
+    foothold_pentesting_agent,
+    foothold_scouting_agent,
+    pentesting_agent,
+    reporting_agent,
+    scouting_agent,
+)
 from src.core.agent.agent_tools.roles import orchestrator_tools
 from src.core.kali_integration import kali_registry
 from src.schemas.agent_run_scheme import AgentRunState
@@ -70,11 +76,17 @@ def _wire_common_mocks(monkeypatch, ids, project_settings=None):
     fake_db.get_target.return_value = SimpleNamespace(
         name="t", description=None, ipv4=None, ipv6=None, ports=[]
     )
+    fake_db.get_foothold.return_value = SimpleNamespace(
+        id="foothold-1", target_id=ids["target_id"], host="10.0.0.5", protocol="ssh",
+        username="bob", scouted=False,
+    )
     fake_db.get_project_settings.return_value = project_settings or MagicMock(
         scouting_model_name="m",
         base_model_name="m",
         pentesting_model_name="m",
         reporting_model_name="m",
+        foothold_scouting_model_name="m",
+        foothold_pentesting_model_name="m",
         max_context_window=None,
         max_concurrent_agents=5,
         allow_shell=False,
@@ -83,10 +95,15 @@ def _wire_common_mocks(monkeypatch, ids, project_settings=None):
         scouting_starting_prompt="",
         pentesting_starting_prompt="",
         reporting_starting_prompt="",
+        foothold_scouting_starting_prompt="",
+        foothold_pentesting_starting_prompt="",
+        allow_foothold_pentesting=False,
     )
     monkeypatch.setattr(orchestrator_tools, "db_manager", fake_db)
 
     monkeypatch.setattr(orchestrator_tools.run_registry, "broadcast_attack_vector", _noop_async)
+    monkeypatch.setattr(orchestrator_tools.run_registry, "broadcast_foothold", _noop_async)
+    monkeypatch.setattr(orchestrator_tools.run_registry, "broadcast_foothold_attack_vector", _noop_async)
     monkeypatch.setattr(
         orchestrator_tools.run_registry, "persist_run_state", AsyncMock(return_value=MagicMock(id=uuid.uuid4()))
     )
@@ -103,6 +120,8 @@ def _wire_common_mocks(monkeypatch, ids, project_settings=None):
     monkeypatch.setattr(scouting_agent, "ScoutingAgent", _FakeSubAgent)
     monkeypatch.setattr(pentesting_agent, "PentestingAgent", _FakeSubAgent)
     monkeypatch.setattr(reporting_agent, "ReportingAgent", _FakeSubAgent)
+    monkeypatch.setattr(foothold_scouting_agent, "FootholdScoutingAgent", _FakeSubAgent)
+    monkeypatch.setattr(foothold_pentesting_agent, "FootholdPentestingAgent", _FakeSubAgent)
 
     return fake_db
 
@@ -763,13 +782,241 @@ def test_request_tool_access_is_always_interrupt_gated():
     )
 
 
-def test_build_orchestrator_agent_tools_returns_four_tools_including_request_tool_access(ids):
+def test_build_orchestrator_agent_tools_returns_six_tools_when_foothold_pentesting_disabled(ids):
     from src.core.agent.agent_tools.builders import build_orchestrator_agent_tools
 
     tools = build_orchestrator_agent_tools(
         ids["project_id"], ids["target_id"], ids["orchestrator_run_id"], False, lambda: None
     )
 
-    assert len(tools) == 4
+    assert len(tools) == 6
     tool_names = {t.name for t in tools}
     assert orchestrator_tools.REQUEST_TOOL_ACCESS_TOOL_NAME in tool_names
+
+
+# --- O1: foothold pipeline tools wired into build_orchestrator_agent_tools ---
+
+
+def test_dispatch_foothold_pentest_batch_absent_when_allow_foothold_pentesting_false(ids):
+    from src.core.agent.agent_tools.builders import build_orchestrator_agent_tools
+
+    tools = build_orchestrator_agent_tools(
+        ids["project_id"],
+        ids["target_id"],
+        ids["orchestrator_run_id"],
+        False,
+        lambda: None,
+        allow_foothold_pentesting=False,
+    )
+
+    tool_names = {t.name for t in tools}
+    assert orchestrator_tools.DISPATCH_FOOTHOLD_PENTEST_BATCH_TOOL_NAME not in tool_names
+
+
+def test_dispatch_foothold_pentest_batch_present_when_allow_foothold_pentesting_true(ids):
+    from src.core.agent.agent_tools.builders import build_orchestrator_agent_tools
+
+    tools = build_orchestrator_agent_tools(
+        ids["project_id"],
+        ids["target_id"],
+        ids["orchestrator_run_id"],
+        False,
+        lambda: None,
+        allow_foothold_pentesting=True,
+    )
+
+    tool_names = {t.name for t in tools}
+    assert orchestrator_tools.DISPATCH_FOOTHOLD_PENTEST_BATCH_TOOL_NAME in tool_names
+
+
+@pytest.mark.parametrize("allow_foothold_pentesting", [False, True])
+def test_run_foothold_scouting_and_request_foothold_report_always_present(
+    ids, allow_foothold_pentesting
+):
+    from src.core.agent.agent_tools.builders import build_orchestrator_agent_tools
+
+    tools = build_orchestrator_agent_tools(
+        ids["project_id"],
+        ids["target_id"],
+        ids["orchestrator_run_id"],
+        False,
+        lambda: None,
+        allow_foothold_pentesting=allow_foothold_pentesting,
+    )
+
+    tool_names = {t.name for t in tools}
+    assert orchestrator_tools.RUN_FOOTHOLD_SCOUTING_TOOL_NAME in tool_names
+    assert orchestrator_tools.REQUEST_FOOTHOLD_REPORT_TOOL_NAME in tool_names
+
+
+def _pending_foothold_vector(vector_id, target_id, foothold_id="foothold-1"):
+    return MagicMock(
+        id=vector_id,
+        foothold_id=foothold_id,
+        target_id=target_id,
+        status=AttackVectorStatus.PENDING,
+        description="d",
+    )
+
+
+@pytest.mark.asyncio
+async def test_run_foothold_scouting_sets_scouted_and_broadcasts(monkeypatch, ids):
+    fake_db = _wire_common_mocks(monkeypatch, ids)
+    foothold = SimpleNamespace(
+        id="foothold-1",
+        target_id=ids["target_id"],
+        scouted=False,
+        host="10.0.0.5",
+        protocol="ssh",
+        username="bob",
+    )
+    fake_db.get_foothold.return_value = foothold
+    fake_db.update_foothold.side_effect = lambda f: f
+    fake_db.get_foothold_attack_vectors_for_foothold.return_value = []
+
+    broadcasted = []
+    monkeypatch.setattr(
+        orchestrator_tools.run_registry,
+        "broadcast_foothold",
+        AsyncMock(side_effect=lambda f: broadcasted.append(f)),
+    )
+
+    tool = orchestrator_tools.create_run_foothold_scouting_tool(
+        ids["project_id"], ids["target_id"], ids["orchestrator_run_id"], False
+    )
+    result = await tool.ainvoke({"foothold_id": "foothold-1"})
+
+    assert foothold.scouted is True
+    assert len(broadcasted) == 1
+    assert broadcasted[0] is foothold
+    assert "Foothold scouting finished" in result
+
+
+@pytest.mark.asyncio
+async def test_run_foothold_scouting_not_found_or_wrong_target(monkeypatch, ids):
+    fake_db = _wire_common_mocks(monkeypatch, ids)
+    fake_db.get_foothold.return_value = None
+
+    tool = orchestrator_tools.create_run_foothold_scouting_tool(
+        ids["project_id"], ids["target_id"], ids["orchestrator_run_id"], False
+    )
+    result = await tool.ainvoke({"foothold_id": "missing"})
+    assert "not found" in result
+
+
+# --- request_foothold_report ---
+
+
+@pytest.mark.asyncio
+async def test_request_foothold_report_resolves_assigned_run_transcript(monkeypatch, ids):
+    fake_db = _wire_common_mocks(monkeypatch, ids)
+    assigned_run_id = str(uuid.uuid4())
+    vector = MagicMock(
+        target_id=ids["target_id"],
+        status=AttackVectorStatus.TESTED_VULNERABLE,
+        linked_vulnerability_id=None,
+        assigned_run_id=assigned_run_id,
+    )
+    fake_db.get_foothold_attack_vector.return_value = vector
+    fake_db.update_foothold_attack_vector.side_effect = lambda v: v
+    logs_sentinel = [MagicMock()]
+    fake_db.get_agent_logs_for_run.return_value = logs_sentinel
+
+    fake_vulnerability = MagicMock(id=uuid.uuid4(), name="Weak sudo rule", cvss4_score=7.5)
+
+    class _FakeReportingAgentWithVulnerability(_FakeSubAgent):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.created_vulnerability = fake_vulnerability
+
+    monkeypatch.setattr(reporting_agent, "ReportingAgent", _FakeReportingAgentWithVulnerability)
+
+    tool = orchestrator_tools.create_request_foothold_report_tool(
+        ids["project_id"], ids["target_id"], ids["orchestrator_run_id"]
+    )
+    result = await tool.ainvoke({"vector_id": "fv-1"})
+
+    fake_db.get_agent_logs_for_run.assert_called_once_with(assigned_run_id)
+    assert "recorded vulnerability" in result
+    assert vector.linked_vulnerability_id == fake_vulnerability.id
+
+
+@pytest.mark.asyncio
+async def test_request_foothold_report_rejects_wrong_status(monkeypatch, ids):
+    fake_db = _wire_common_mocks(monkeypatch, ids)
+    fake_db.get_foothold_attack_vector.return_value = MagicMock(
+        target_id=ids["target_id"],
+        status=AttackVectorStatus.PENDING,
+        linked_vulnerability_id=None,
+        assigned_run_id=str(uuid.uuid4()),
+    )
+    tool = orchestrator_tools.create_request_foothold_report_tool(
+        ids["project_id"], ids["target_id"], ids["orchestrator_run_id"]
+    )
+    result = await tool.ainvoke({"vector_id": "fv-1"})
+    assert "not tested_vulnerable" in result
+
+
+@pytest.mark.asyncio
+async def test_dispatch_foothold_pentest_batch_success_returns_outcome_summary(monkeypatch, ids):
+    # A real end-to-end success path - not just the finally block's own
+    # persist_run_state call like the wipe-on-omission test below - so a
+    # failure anywhere in run_one's try block (e.g. the prompt-rendering
+    # call, which was once an unconfigured mock attribute away from a
+    # TypeError swallowed silently into `error`) actually fails this test
+    # rather than passing unnoticed because only the finally block was
+    # asserted on.
+    fake_db = _wire_common_mocks(monkeypatch, ids)
+    fake_db.get_foothold_attack_vector.return_value = _pending_foothold_vector(
+        "fv-1", ids["target_id"]
+    )
+    fake_db.update_foothold_attack_vector.side_effect = lambda v: v
+
+    tool = orchestrator_tools.create_dispatch_foothold_pentest_batch_tool(
+        ids["project_id"], ids["target_id"], ids["orchestrator_run_id"], False
+    )
+    result = await tool.ainvoke({"vector_ids": ["fv-1"]})
+
+    assert "fv-1" in result
+    assert "ok" in result  # _FakeSubAgent.outcome's own summary
+    assert "failed" not in result.lower()
+    assert len(_FakeSubAgent.instances) == 1
+
+
+# --- H2's wipe-on-omission trap: dispatch_foothold_pentest_batch must
+# thread foothold_attack_vector_id (not attack_vector_id, and not omit it)
+# into every start_sub_run/persist_run_state/_drain_sub_agent call it makes
+# for its own sub-run, or a later persist_run_state call for the same
+# AgentRun row (e.g. on an interrupt) would silently wipe it back to None -
+# see orchestrator_tools.py's own _drain_sub_agent docstring. ---
+
+
+@pytest.mark.asyncio
+async def test_dispatch_foothold_pentest_batch_threads_foothold_attack_vector_id_through_finally(
+    monkeypatch, ids
+):
+    fake_db = _wire_common_mocks(monkeypatch, ids)
+    fake_db.get_foothold_attack_vector.return_value = _pending_foothold_vector(
+        "fv-1", ids["target_id"]
+    )
+    fake_db.update_foothold_attack_vector.side_effect = lambda v: v
+
+    persist_calls = []
+    monkeypatch.setattr(
+        orchestrator_tools.run_registry,
+        "persist_run_state",
+        AsyncMock(side_effect=lambda **kw: persist_calls.append(kw) or MagicMock(id=uuid.uuid4())),
+    )
+
+    tool = orchestrator_tools.create_dispatch_foothold_pentest_batch_tool(
+        ids["project_id"], ids["target_id"], ids["orchestrator_run_id"], False
+    )
+    await tool.ainvoke({"vector_ids": ["fv-1"]})
+
+    # The tool's own `finally` block calls persist_run_state with
+    # status=FINISHED for this sub-run - that call must carry
+    # foothold_attack_vector_id="fv-1", not None and not attack_vector_id.
+    finished_calls = [c for c in persist_calls if c.get("status") == AgentRunState.FINISHED]
+    assert len(finished_calls) == 1
+    assert finished_calls[0]["foothold_attack_vector_id"] == "fv-1"
+    assert finished_calls[0].get("attack_vector_id") is None

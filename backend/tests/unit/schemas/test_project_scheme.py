@@ -9,6 +9,8 @@ from src.schemas.project_scheme import (
     ProjectScope,
     ProjectSettings,
     base_starting_prompt,
+    foothold_pentesting_starting_prompt,
+    foothold_scouting_starting_prompt,
     orchestrator_starting_prompt,
     pentesting_starting_prompt,
     project_settings_factory,
@@ -47,6 +49,23 @@ def test_factory_leaves_model_names_empty_not_none():
 
     assert settings.base_model_name == ""
     assert settings.orchestrator_model_name == ""
+
+
+def test_factory_defaults_allow_foothold_pentesting_to_false():
+    assert project_settings_factory(uuid.uuid4()).allow_foothold_pentesting is False
+
+
+def test_factory_seeds_foothold_prompts_from_constants():
+    settings = project_settings_factory(uuid.uuid4())
+
+    assert settings.foothold_scouting_starting_prompt == foothold_scouting_starting_prompt
+    assert settings.foothold_pentesting_starting_prompt == foothold_pentesting_starting_prompt
+
+
+def test_foothold_prompt_constants_are_non_empty_and_never_mention_password():
+    for prompt in (foothold_scouting_starting_prompt, foothold_pentesting_starting_prompt):
+        assert prompt.strip() != ""
+        assert "password" not in prompt.lower()
 
 
 def test_settings_without_pipeline_mode_default_to_single_agent():

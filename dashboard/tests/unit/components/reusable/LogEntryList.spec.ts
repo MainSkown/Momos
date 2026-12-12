@@ -39,4 +39,19 @@ describe("LogEntryList tool labels", () => {
   it("keeps rendering a milestone-2 binary tool as its raw snake_case name", () => {
     expect(renderedToolName("netexec_run")).toBe("netexec_run");
   });
+
+  it.each([
+    "propose_foothold_vector",
+    "finish_foothold_scouting",
+    "report_foothold_outcome",
+    "run_foothold_scouting",
+    "dispatch_foothold_pentest_batch",
+    "request_foothold_report",
+  ])("renders the foothold orchestration tool %s with its human label", (toolName) => {
+    expect(renderedToolName(toolName)).toBe(`agent_logs.tool_${toolName}`);
+  });
+
+  it("keeps rendering a foothold session tool as its raw snake_case name", () => {
+    expect(renderedToolName("run_in_foothold")).toBe("run_in_foothold");
+  });
 });

@@ -20,6 +20,8 @@ AGENT_RUN_ROLES = (
     "scouting",
     "pentesting",
     "reporting",
+    "foothold_scouting",
+    "foothold_pentesting",
 )
 
 
@@ -61,6 +63,12 @@ class AgentRunBase(SQLModel):
     # Which AttackVector this run is/was working on - set for pentesting
     # and reporting runs, None for single_agent/orchestrator/scouting.
     attack_vector_id: Optional[uuid.UUID] = None
+    # Which FootholdAttackVector this run is/was working on - set for
+    # foothold_pentesting runs, None otherwise. Deliberately its own field
+    # rather than a reuse of attack_vector_id above (see the Milestone 4
+    # plan's Scope note 3) - and, mirroring attack_vector_id exactly, a
+    # plain field with no real foreign_key constraint.
+    foothold_attack_vector_id: Optional[uuid.UUID] = None
     # Which TestSession this run belongs to - stamped by run_registry.py's
     # persist_run_state/start_sub_run from current_session_for_target, not
     # passed in by any caller here. Nullable only because this table has

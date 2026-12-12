@@ -486,3 +486,53 @@ def test_get_attack_vectors_generic_error_maps_to_500(api_client, monkeypatch):
     )
     response = api_client.get(ATTACK_VECTORS_URL)
     assert response.status_code == 500
+
+
+# --- get_target_footholds ---
+
+FOOTHOLDS_URL = f"/api/project/{PROJECT_ID}/target/{TARGET_ID}/footholds"
+FOOTHOLD_ID = str(uuid.uuid4())
+FOOTHOLD_ATTACK_VECTORS_URL = f"{FOOTHOLDS_URL}/{FOOTHOLD_ID}/attack_vectors"
+
+
+def test_get_footholds_happy_path(api_client, monkeypatch):
+    monkeypatch.setattr(
+        agent_router.AgentService, "get_footholds", MagicMock(return_value=[])
+    )
+    response = api_client.get(FOOTHOLDS_URL)
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+def test_get_footholds_unknown_target_maps_to_404(api_client, monkeypatch):
+    monkeypatch.setattr(
+        agent_router.AgentService,
+        "get_footholds",
+        MagicMock(side_effect=TargetDoesNotExistException("no such target", TARGET_ID)),
+    )
+    response = api_client.get(FOOTHOLDS_URL)
+    assert response.status_code == 404
+
+
+def test_get_footholds_generic_error_maps_to_500(api_client, monkeypatch):
+    monkeypatch.setattr(
+        agent_router.AgentService,
+        "get_footholds",
+        MagicMock(side_effect=RuntimeError("x")),
+    )
+    response = api_client.get(FOOTHOLDS_URL)
+    assert response.status_code == 500
+
+
+# --- get_foothold_attack_vectors ---
+
+
+def test_get_foothold_attack_vectors_happy_path(api_client, monkeypatch):
+    monkeypatch.setattr(
+        agent_router.AgentService,
+        "get_foothold_attack_vectors",
+        MagicMock(return_value=[]),
+    )
+    response = api_client.get(FOOTHOLD_ATTACK_VECTORS_URL)
+    assert response.status_code == 200
+    assert response.json() == []

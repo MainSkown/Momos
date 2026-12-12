@@ -346,6 +346,8 @@ describe("ProjectSettingsPage model-mismatch warning", () => {
     { field: "scouting_model_name", label: "models.scouting_model", requiresMultiAgent: true },
     { field: "pentesting_model_name", label: "models.pentesting_model", requiresMultiAgent: true },
     { field: "reporting_model_name", label: "models.reporting_model", requiresMultiAgent: true },
+    { field: "foothold_scouting_model_name", label: "models.foothold_scouting_model", requiresMultiAgent: true },
+    { field: "foothold_pentesting_model_name", label: "models.foothold_pentesting_model", requiresMultiAgent: true },
   ];
 
   function warningFor(wrapper: VueWrapper, label: string) {
@@ -436,5 +438,107 @@ describe("ProjectSettingsPage model-mismatch warning", () => {
 
     expect(aiModelsManager.initialize).toHaveBeenCalledTimes(1);
     expect(warningFor(wrapper, "models.base_model").exists()).toBe(false);
+  });
+});
+
+describe("ProjectSettingsPage foothold pentesting checkbox", () => {
+  it.each([true, false])(
+    "renders the Allow Foothold Pentesting checkbox as checked=%s to match project_settings",
+    async (checked) => {
+      vi.mocked(getProjectSettings).mockResolvedValue({
+        data: makeSettings({ allow_foothold_pentesting: checked }),
+      } as never);
+      const { wrapper } = mountPage("project-a");
+      await flushPromises();
+
+      const checkbox = fieldGroupControl(
+        wrapper,
+        "settings.allow_foothold_pentesting",
+        "input[type=checkbox]",
+      );
+      expect((checkbox.element as HTMLInputElement).checked).toBe(checked);
+    },
+  );
+});
+
+describe("ProjectSettingsPage foothold model fields (Models card)", () => {
+  function hasFieldGroup(wrapper: VueWrapper, labelText: string): boolean {
+    return wrapper
+      .findAll(".field-group")
+      .some((g) => g.find("label").text() === labelText);
+  }
+
+  it("renders the foothold scouting/pentesting model buttons when the pipeline is multi-agent", async () => {
+    vi.mocked(getProjectSettings).mockResolvedValue({
+      data: makeSettings({ pipeline_mode: "multi_agent" }),
+    } as never);
+    const { wrapper } = mountPage("project-a");
+    await flushPromises();
+
+    expect(hasFieldGroup(wrapper, "models.foothold_scouting_model")).toBe(true);
+    expect(hasFieldGroup(wrapper, "models.foothold_pentesting_model")).toBe(true);
+  });
+
+  it("does not render the foothold scouting/pentesting model buttons when the pipeline is single-agent", async () => {
+    vi.mocked(getProjectSettings).mockResolvedValue({
+      data: makeSettings({ pipeline_mode: "single_agent" }),
+    } as never);
+    const { wrapper } = mountPage("project-a");
+    await flushPromises();
+
+    expect(hasFieldGroup(wrapper, "models.foothold_scouting_model")).toBe(false);
+    expect(hasFieldGroup(wrapper, "models.foothold_pentesting_model")).toBe(false);
+  });
+});
+
+describe("ProjectSettingsPage foothold-aware prompt placeholder legend", () => {
+  // The prompt editor lives inside a Dialog, which teleports its content to
+  // document.body (see Dialog.vue) - mirrors ToolsPickerDialog.spec.ts's own
+  // document.querySelector approach for reaching teleported content, since
+  // wrapper.find does not descend into it here.
+  async function openPromptDialogAndSwitchTab(wrapper: VueWrapper, tabId: string) {
+    await wrapper.find("button.models-grid-full-row").trigger("click");
+    await flushPromises();
+
+    if (tabId !== "orchestrator") {
+      const tabInput = document.querySelector<HTMLInputElement>(`#prompt-tab-${tabId}`);
+      if (!tabInput) throw new Error(`No prompt tab radio for "${tabId}"`);
+      tabInput.checked = true;
+      tabInput.dispatchEvent(new Event("change"));
+      await flushPromises();
+    }
+  }
+
+  function legendText(): string {
+    return document.querySelector(".legend-list")?.textContent ?? "";
+  }
+
+  it("shows the Target-scoped placeholders ({{name}}, not {{host}}) for the default orchestrator tab", async () => {
+    vi.mocked(getProjectSettings).mockResolvedValue({
+      data: makeSettings({ pipeline_mode: "multi_agent" }),
+    } as never);
+    const { wrapper } = mountPage("project-a");
+    await flushPromises();
+
+    await openPromptDialogAndSwitchTab(wrapper, "orchestrator");
+
+    expect(legendText()).toContain("{{name}}");
+    expect(legendText()).not.toContain("{{host}}");
+  });
+
+  it("shows the Foothold-scoped placeholders ({{host}}/{{protocol}}/{{username}}, not {{name}}) for the foothold_scouting tab", async () => {
+    vi.mocked(getProjectSettings).mockResolvedValue({
+      data: makeSettings({ pipeline_mode: "multi_agent" }),
+    } as never);
+    const { wrapper } = mountPage("project-a");
+    await flushPromises();
+
+    await openPromptDialogAndSwitchTab(wrapper, "foothold_scouting");
+
+    const text = legendText();
+    expect(text).toContain("{{host}}");
+    expect(text).toContain("{{protocol}}");
+    expect(text).toContain("{{username}}");
+    expect(text).not.toContain("{{name}}");
   });
 });

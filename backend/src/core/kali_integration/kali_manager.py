@@ -1,12 +1,15 @@
 import docker
 import asyncio
 import base64
+import io
 import os
 import re
 import socket as socket_module
+import tarfile
 import time
 from docker.errors import DockerException
 import logging
+from pathlib import Path
 from typing import Awaitable, Callable, Dict, Final, List, Optional, Sequence
 from src.schemas import Target, KaliCreationStage
 from enum import Enum
@@ -400,6 +403,26 @@ class Telnet:
         self.close()
 '''
 
+# Milestone 4's K1 - a LinPEAS-style local-enumeration script, vendored
+# into the repo (not fetched at container-build time, per this
+# milestone's plan - see docs/plans/milestone-4-foothold-session-
+# pentesting.md's Scope note 6) so provisioning never depends on GitHub
+# staying reachable, and so the exact script a Foothold run executes is
+# pinned and reviewable rather than a moving "latest" target. Pinned to
+# PEASS-ng release 20261207-948540be (https://github.com/peass-ng/
+# PEASS-ng/releases/tag/20261207-948540be), linpeas.sh asset, sha256
+# ae49c7569ca1733ff21ce3112b82e2d8f57e758d352252608314f8988a7989e8 -
+# verify against that tag's release page before ever bumping this file.
+LOCAL_ENUM_SCRIPT_SOURCE_PATH: Final = (
+    Path(__file__).resolve().parents[3] / "kali_assets" / "linpeas.sh"
+)
+# Matches foothold_scouting_tools.py's own LOCAL_ENUM_SCRIPT_PATH constant
+# by literal value - the two are deliberately independent constants (same
+# precedent as TELNETLIB_SHIM_PATH never being imported by the tools that
+# merely assume telnetlib is on sys.path), since it is not that role's job
+# to deploy or verify this path, only to invoke it.
+LOCAL_ENUM_SCRIPT_DEPLOY_PATH: Final = "/usr/local/bin/local_enum.sh"
+
 # Anything else the agent needs on top of this baseline is installed on
 # demand via the install_kali_package tool (agent_tools.py) - kept this list
 # short and curated rather than reaching back for kali-linux-headless, since
@@ -607,6 +630,45 @@ class KaliManger:
         encoded_shim = base64.b64encode(_TELNETLIB_SHIM_SOURCE.encode()).decode()
         self._exec_in_container(f"echo {encoded_shim} | base64 -d > {TELNETLIB_SHIM_PATH}")
 
+        print("Deploying bundled local-enum script")
+        self._deploy_local_enum_script()
+
+    def _deploy_local_enum_script(self):
+        """Deploys the vendored LinPEAS-style script (K1) into the
+        container at LOCAL_ENUM_SCRIPT_DEPLOY_PATH, executable.
+
+        Split out from _configure_container (rather than inlined like the
+        telnetlib shim above) for two reasons: it needs its own deployment
+        mechanism, and that makes it worth exercising on its own, against a
+        lightweight test container, without also running
+        _configure_container's apt-get/useradd/setcap steps.
+
+        NOT the same base64-through-`bash -c` mechanism _TELNETLIB_SHIM_
+        SOURCE uses, despite the plan's own stated intent to reuse it
+        exactly: that only works because the shim is a few KB. linpeas.sh
+        is ~1.8MB raw, ~2.4MB base64-encoded - Linux's kernel enforces
+        MAX_ARG_STRLEN (131072 bytes) on any single execve() argument
+        string, so embedding it as one `bash -c "...<2.4MB string>..."`
+        argument would fail outright with "argument list too long" (a hard
+        kernel limit, not a Docker or shell one - confirmed against the
+        exact file size here, ~18x over that limit). docker-py's
+        put_archive (a tar stream over the Docker API, the standard way to
+        copy a file into a running container) has no such limit, so that's
+        used here instead."""
+        script_bytes = LOCAL_ENUM_SCRIPT_SOURCE_PATH.read_bytes()
+
+        tar_buffer = io.BytesIO()
+        with tarfile.open(fileobj=tar_buffer, mode="w") as tar:
+            info = tarfile.TarInfo(name=os.path.basename(LOCAL_ENUM_SCRIPT_DEPLOY_PATH))
+            info.size = len(script_bytes)
+            info.mode = 0o755
+            tar.addfile(info, io.BytesIO(script_bytes))
+        tar_buffer.seek(0)
+
+        self.container.put_archive(
+            os.path.dirname(LOCAL_ENUM_SCRIPT_DEPLOY_PATH), tar_buffer.read()
+        )
+
     def _is_configured_correctly(self) -> bool:
         """Checks that the container has every required package installed,
         a working nftables setup, and the momos user - used both to decide
@@ -631,6 +693,7 @@ class KaliManger:
             self._exec_in_container(f"getcap {NMAP_BINARY_PATH} | grep -q cap_net_raw")
             self._exec_in_container("python3 -c 'import telnetlib'")
             self._exec_in_container(f"test -f {ROCKYOU_WORDLIST_PATH}")
+            self._exec_in_container(f"test -x {LOCAL_ENUM_SCRIPT_DEPLOY_PATH}")
         except RuntimeError as e:
             print(f"Kali container configuration check failed: {e}", flush=True)
             return False

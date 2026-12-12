@@ -4,6 +4,7 @@ from typing import List, Optional, Tuple
 from src.core.database_manager import db_manager
 from src.schemas.agent_log_scheme import AgentLog, AgentLogType
 from src.schemas.attack_vector_scheme import AttackVector, AttackVectorStatus
+from src.schemas.foothold_scheme import Foothold
 from src.schemas.test_session_scheme import (
     DEFAULT_LOG_PAGE_SIZE,
     TestSession,
@@ -59,6 +60,11 @@ class TestSessionService:
     def get_session_attack_vectors(session_id: str) -> List[AttackVector]:
         TestSessionService.get_session(session_id)
         return db_manager.get_attack_vectors_for_session(session_id)
+
+    @staticmethod
+    def get_session_footholds(session_id: str) -> List[Foothold]:
+        TestSessionService.get_session(session_id)
+        return db_manager.get_footholds_for_session(session_id)
 
     @staticmethod
     def get_session_runs(session_id: str) -> List[Tuple[uuid.UUID, Optional[str]]]:

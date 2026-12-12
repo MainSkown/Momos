@@ -22,12 +22,33 @@ def _vector(status, linked=None, description="desc", vid=None):
     )
 
 
-def _make_agent(monkeypatch):
+def _foothold(
+    reachable=True,
+    scouted=True,
+    unreachable_reason=None,
+    host="10.0.0.5",
+    protocol="ssh",
+    username="deploy",
+    fid=None,
+):
+    return MagicMock(
+        id=fid or str(uuid.uuid4()),
+        host=host,
+        protocol=protocol,
+        username=username,
+        reachable=reachable,
+        scouted=scouted,
+        unreachable_reason=unreachable_reason,
+    )
+
+
+def _make_agent(monkeypatch, allow_foothold_pentesting: bool = False):
     fake_llm = MagicMock()
     fake_llm.bind_tools.return_value = MagicMock()
     monkeypatch.setattr(orch_mod, "ChatOllama", MagicMock(return_value=fake_llm))
 
     fake_db = MagicMock()
+    fake_db.get_footholds_for_target.return_value = []
     monkeypatch.setattr(orch_mod, "db_manager", fake_db)
 
     agent = orch_mod.OrchestratorAgent(
@@ -36,6 +57,7 @@ def _make_agent(monkeypatch):
         project_id=str(uuid.uuid4()),
         target_id=str(uuid.uuid4()),
         agent_run_id=str(uuid.uuid4()),
+        allow_foothold_pentesting=allow_foothold_pentesting,
     )
     return agent, fake_db
 
@@ -92,6 +114,98 @@ def test_is_done_true_on_empty_board_once_scouting_ran(monkeypatch):
     assert agent._is_done() is True
 
 
+# --- _is_done: Foothold conditions (only matter when allow_foothold_pentesting=True) ---
+
+
+@pytest.mark.parametrize("allow_foothold_pentesting", [True, False])
+def test_is_done_unreachable_foothold_never_blocks(monkeypatch, allow_foothold_pentesting):
+    agent, fake_db = _make_agent(monkeypatch, allow_foothold_pentesting=allow_foothold_pentesting)
+    agent._mark_scouting_done()
+    fake_db.get_attack_vectors_for_target.return_value = []
+    fake_db.get_footholds_for_target.return_value = [
+        _foothold(reachable=False, scouted=False, unreachable_reason="connection refused")
+    ]
+    assert agent._is_done() is True
+    fake_db.get_foothold_attack_vectors_for_foothold.assert_not_called()
+
+
+def test_is_done_reachable_unscouted_foothold_blocks_when_toggle_on(monkeypatch):
+    agent, fake_db = _make_agent(monkeypatch, allow_foothold_pentesting=True)
+    agent._mark_scouting_done()
+    fake_db.get_attack_vectors_for_target.return_value = []
+    fake_db.get_footholds_for_target.return_value = [_foothold(reachable=True, scouted=False)]
+    assert agent._is_done() is False
+
+
+def test_is_done_reachable_unscouted_foothold_does_not_block_when_toggle_off(monkeypatch):
+    agent, fake_db = _make_agent(monkeypatch, allow_foothold_pentesting=False)
+    agent._mark_scouting_done()
+    fake_db.get_attack_vectors_for_target.return_value = []
+    fake_db.get_footholds_for_target.return_value = [_foothold(reachable=True, scouted=False)]
+    assert agent._is_done() is True
+
+
+def test_is_done_pending_foothold_vector_blocks_when_toggle_on(monkeypatch):
+    agent, fake_db = _make_agent(monkeypatch, allow_foothold_pentesting=True)
+    agent._mark_scouting_done()
+    fake_db.get_attack_vectors_for_target.return_value = []
+    fake_db.get_footholds_for_target.return_value = [_foothold(reachable=True, scouted=True)]
+    fake_db.get_foothold_attack_vectors_for_foothold.return_value = [_vector(AttackVectorStatus.PENDING)]
+    assert agent._is_done() is False
+
+
+def test_is_done_pending_foothold_vector_does_not_block_when_toggle_off(monkeypatch):
+    agent, fake_db = _make_agent(monkeypatch, allow_foothold_pentesting=False)
+    agent._mark_scouting_done()
+    fake_db.get_attack_vectors_for_target.return_value = []
+    fake_db.get_footholds_for_target.return_value = [_foothold(reachable=True, scouted=True)]
+    fake_db.get_foothold_attack_vectors_for_foothold.return_value = [_vector(AttackVectorStatus.PENDING)]
+    assert agent._is_done() is True
+
+
+def test_is_done_unreported_vulnerable_foothold_vector_blocks_when_toggle_on(monkeypatch):
+    agent, fake_db = _make_agent(monkeypatch, allow_foothold_pentesting=True)
+    agent._mark_scouting_done()
+    fake_db.get_attack_vectors_for_target.return_value = []
+    fake_db.get_footholds_for_target.return_value = [_foothold(reachable=True, scouted=True)]
+    fake_db.get_foothold_attack_vectors_for_foothold.return_value = [
+        _vector(AttackVectorStatus.TESTED_VULNERABLE, linked=None)
+    ]
+    assert agent._is_done() is False
+
+
+def test_is_done_unreported_vulnerable_foothold_vector_does_not_block_when_toggle_off(monkeypatch):
+    agent, fake_db = _make_agent(monkeypatch, allow_foothold_pentesting=False)
+    agent._mark_scouting_done()
+    fake_db.get_attack_vectors_for_target.return_value = []
+    fake_db.get_footholds_for_target.return_value = [_foothold(reachable=True, scouted=True)]
+    fake_db.get_foothold_attack_vectors_for_foothold.return_value = [
+        _vector(AttackVectorStatus.TESTED_VULNERABLE, linked=None)
+    ]
+    assert agent._is_done() is True
+
+
+def test_is_done_true_with_clean_foothold_board_and_toggle_on(monkeypatch):
+    agent, fake_db = _make_agent(monkeypatch, allow_foothold_pentesting=True)
+    agent._mark_scouting_done()
+    fake_db.get_attack_vectors_for_target.return_value = []
+    fake_db.get_footholds_for_target.return_value = [
+        _foothold(reachable=False, scouted=False, unreachable_reason="refused", fid="f-unreachable"),
+        _foothold(reachable=True, scouted=True, fid="f-clean"),
+    ]
+
+    def vectors_for_foothold(foothold_id):
+        if foothold_id == "f-clean":
+            return [
+                _vector(AttackVectorStatus.TESTED_VULNERABLE, linked=str(uuid.uuid4())),
+                _vector(AttackVectorStatus.TESTED_NOT_VULNERABLE),
+            ]
+        raise AssertionError("should not be queried for the unreachable foothold")
+
+    fake_db.get_foothold_attack_vectors_for_foothold.side_effect = vectors_for_foothold
+    assert agent._is_done() is True
+
+
 # --- _render_context_message ---
 
 
@@ -133,6 +247,103 @@ def test_render_context_message_tags_reported_vectors(monkeypatch):
     unreported_line = next(l for l in lines if "v2" in l)
     assert "[reported]" in reported_line
     assert "[reported]" not in unreported_line
+
+
+# --- _render_context_message: Footholds section ---
+
+
+def test_render_context_message_footholds_none_discovered(monkeypatch):
+    agent, fake_db = _make_agent(monkeypatch)
+    fake_db.get_attack_vectors_for_target.return_value = []
+    fake_db.get_footholds_for_target.return_value = []
+
+    message = agent._render_context_message({"messages": []})
+
+    assert "### Footholds (live)" in message.content
+    assert "(none discovered yet)" in message.content
+
+
+def test_render_context_message_foothold_reachable_scouted_fields(monkeypatch):
+    agent, fake_db = _make_agent(monkeypatch)
+    fake_db.get_attack_vectors_for_target.return_value = []
+    fake_db.get_footholds_for_target.return_value = [
+        _foothold(reachable=True, scouted=True, host="10.0.0.9", protocol="ssh", username="bob", fid="f1")
+    ]
+    fake_db.get_foothold_attack_vectors_for_foothold.return_value = []
+
+    message = agent._render_context_message({"messages": []})
+
+    lines = message.content.splitlines()
+    foothold_line = next(l for l in lines if "f1" in l)
+    assert "bob@10.0.0.9" in foothold_line
+    assert "(ssh)" in foothold_line
+    assert "reachable" in foothold_line
+    assert "UNREACHABLE" not in foothold_line
+    assert "scouted" in foothold_line
+    assert "not yet scouted" not in foothold_line
+
+
+def test_render_context_message_foothold_unreachable_shows_reason(monkeypatch):
+    agent, fake_db = _make_agent(monkeypatch)
+    fake_db.get_attack_vectors_for_target.return_value = []
+    fake_db.get_footholds_for_target.return_value = [
+        _foothold(reachable=False, scouted=False, unreachable_reason="connection timed out", fid="f2")
+    ]
+
+    message = agent._render_context_message({"messages": []})
+
+    lines = message.content.splitlines()
+    foothold_line = next(l for l in lines if "f2" in l)
+    assert "UNREACHABLE (connection timed out)" in foothold_line
+    assert "not yet scouted" in foothold_line
+
+
+def test_render_context_message_pending_foothold_vector_note_when_toggle_off(monkeypatch):
+    agent, fake_db = _make_agent(monkeypatch, allow_foothold_pentesting=False)
+    fake_db.get_attack_vectors_for_target.return_value = []
+    fake_db.get_footholds_for_target.return_value = [_foothold(reachable=True, scouted=True, fid="f3")]
+    fake_db.get_foothold_attack_vectors_for_foothold.return_value = [
+        _vector(AttackVectorStatus.PENDING, vid="fv1")
+    ]
+
+    message = agent._render_context_message({"messages": []})
+
+    lines = message.content.splitlines()
+    vector_line = next(l for l in lines if "fv1" in l)
+    assert "cannot dispatch" in vector_line
+
+
+def test_render_context_message_pending_foothold_vector_no_note_when_toggle_on(monkeypatch):
+    agent, fake_db = _make_agent(monkeypatch, allow_foothold_pentesting=True)
+    fake_db.get_attack_vectors_for_target.return_value = []
+    fake_db.get_footholds_for_target.return_value = [_foothold(reachable=True, scouted=True, fid="f4")]
+    fake_db.get_foothold_attack_vectors_for_foothold.return_value = [
+        _vector(AttackVectorStatus.PENDING, vid="fv2")
+    ]
+
+    message = agent._render_context_message({"messages": []})
+
+    lines = message.content.splitlines()
+    vector_line = next(l for l in lines if "fv2" in l)
+    assert "cannot dispatch" not in vector_line
+
+
+@pytest.mark.parametrize("allow_foothold_pentesting", [True, False])
+def test_render_context_message_non_pending_foothold_vector_never_gets_note(
+    monkeypatch, allow_foothold_pentesting
+):
+    agent, fake_db = _make_agent(monkeypatch, allow_foothold_pentesting=allow_foothold_pentesting)
+    fake_db.get_attack_vectors_for_target.return_value = []
+    fake_db.get_footholds_for_target.return_value = [_foothold(reachable=True, scouted=True, fid="f5")]
+    fake_db.get_foothold_attack_vectors_for_foothold.return_value = [
+        _vector(AttackVectorStatus.TESTED_VULNERABLE, linked=None, vid="fv3")
+    ]
+
+    message = agent._render_context_message({"messages": []})
+
+    lines = message.content.splitlines()
+    vector_line = next(l for l in lines if "fv3" in l)
+    assert "cannot dispatch" not in vector_line
 
 
 # --- start_agent wires check_done_mid_turn=False (the orchestrator's own

@@ -250,6 +250,8 @@ from .category.admin_tools import (
 )
 from .builders import (
     build_agent_tools,
+    build_foothold_pentesting_agent_tools,
+    build_foothold_scouting_agent_tools,
     build_orchestrator_agent_tools,
     build_pentesting_agent_tools,
     build_reporting_agent_tools,
@@ -378,6 +380,8 @@ __all__ = [
     "build_agent_tools",
     "build_scouting_agent_tools",
     "build_pentesting_agent_tools",
+    "build_foothold_scouting_agent_tools",
+    "build_foothold_pentesting_agent_tools",
     "build_reporting_agent_tools",
     "build_orchestrator_agent_tools",
 ]

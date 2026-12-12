@@ -68,6 +68,20 @@
               </div>
 
               <div class="field-group">
+                <label class="text-bold">{{ $t("settings.allow_foothold_pentesting") }}</label>
+                <div class="row gap-low flex-center">
+                  <Tooltip :message="$t('settings.allow_foothold_pentesting_tooltip')">
+                    <input
+                      v-model="project_settings.allow_foothold_pentesting"
+                      class="checkbox-input"
+                      type="checkbox"
+                    />
+                  </Tooltip>
+                  <span class="text-gray">{{ $t("settings.enable_allow_foothold_pentesting") }}</span>
+                </div>
+              </div>
+
+              <div class="field-group">
                 <label class="text-bold">{{ $t("settings.choose_tools") }}</label>
                 <button
                   type="button"
@@ -323,6 +337,66 @@
                   </span>
                 </div>
 
+                <div class="field-group">
+                  <label class="text-bold">{{ $t("models.foothold_scouting_model") }}</label>
+                  <div class="row gap-low">
+                    <button
+                      type="button"
+                      class="button border full-width model-select-button"
+                      :disabled="isScanRunning"
+                      @click="showFootholdScoutingModelDialog = true"
+                    >
+                      {{ roleModelButtonLabel(project_settings.foothold_scouting_model_name) }}
+                    </button>
+                    <button
+                      v-if="project_settings.foothold_scouting_model_name"
+                      type="button"
+                      class="button border"
+                      :disabled="isScanRunning"
+                      :title="$t('models.use_base_model')"
+                      @click="project_settings.foothold_scouting_model_name = ''"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                  <span
+                    v-if="project_settings.foothold_scouting_model_name && !aiModelsManager.isInstalled(project_settings.foothold_scouting_model_name)"
+                    class="text-red"
+                  >
+                    {{ $t("models.model_not_available", { name: project_settings.foothold_scouting_model_name }) }}
+                  </span>
+                </div>
+
+                <div class="field-group">
+                  <label class="text-bold">{{ $t("models.foothold_pentesting_model") }}</label>
+                  <div class="row gap-low">
+                    <button
+                      type="button"
+                      class="button border full-width model-select-button"
+                      :disabled="isScanRunning"
+                      @click="showFootholdPentestingModelDialog = true"
+                    >
+                      {{ roleModelButtonLabel(project_settings.foothold_pentesting_model_name) }}
+                    </button>
+                    <button
+                      v-if="project_settings.foothold_pentesting_model_name"
+                      type="button"
+                      class="button border"
+                      :disabled="isScanRunning"
+                      :title="$t('models.use_base_model')"
+                      @click="project_settings.foothold_pentesting_model_name = ''"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                  <span
+                    v-if="project_settings.foothold_pentesting_model_name && !aiModelsManager.isInstalled(project_settings.foothold_pentesting_model_name)"
+                    class="text-red"
+                  >
+                    {{ $t("models.model_not_available", { name: project_settings.foothold_pentesting_model_name }) }}
+                  </span>
+                </div>
+
               </template>
 
               <button
@@ -483,6 +557,22 @@
     @select="onReportingModelSelected"
   />
 
+  <ModelPickerDialog
+    v-if="project_settings !== null"
+    v-model:visible="showFootholdScoutingModelDialog"
+    :title="$t('models.select_foothold_scouting_model')"
+    :selected-model-name="project_settings.foothold_scouting_model_name"
+    @select="onFootholdScoutingModelSelected"
+  />
+
+  <ModelPickerDialog
+    v-if="project_settings !== null"
+    v-model:visible="showFootholdPentestingModelDialog"
+    :title="$t('models.select_foothold_pentesting_model')"
+    :selected-model-name="project_settings.foothold_pentesting_model_name"
+    @select="onFootholdPentestingModelSelected"
+  />
+
   <ToolsPickerDialog
     v-if="project_settings !== null"
     v-model:visible="showToolsDialog"
@@ -526,6 +616,8 @@ const showOrchestratorModelDialog = ref(false);
 const showScoutingModelDialog = ref(false);
 const showPentestingModelDialog = ref(false);
 const showReportingModelDialog = ref(false);
+const showFootholdScoutingModelDialog = ref(false);
+const showFootholdPentestingModelDialog = ref(false);
 const showToolsDialog = ref(false);
 const showPromptDialog = ref(false);
 const showScopeDialog = ref(false);
@@ -673,13 +765,21 @@ function roleModelButtonLabel(roleModelName: string | null | undefined): string 
   return base ? t("models.using_base_model", { model: base }) : t("models.select_model");
 }
 
-type PromptTabId = "orchestrator" | "scouting" | "pentesting" | "reporting";
+type PromptTabId =
+  | "orchestrator"
+  | "scouting"
+  | "pentesting"
+  | "reporting"
+  | "foothold_scouting"
+  | "foothold_pentesting";
 const activePromptTab = ref<PromptTabId>("orchestrator");
 const promptTabs: { id: PromptTabId; label: string }[] = [
   { id: "orchestrator", label: t("settings.orchestrator_prompt_tab") },
   { id: "scouting", label: t("settings.scouting_prompt_tab") },
   { id: "pentesting", label: t("settings.pentesting_prompt_tab") },
   { id: "reporting", label: t("settings.reporting_prompt_tab") },
+  { id: "foothold_scouting", label: t("settings.foothold_scouting_prompt_tab") },
+  { id: "foothold_pentesting", label: t("settings.foothold_pentesting_prompt_tab") },
 ];
 
 // One MdEditor instance shared across all 4 role prompts (rather than 4
@@ -697,6 +797,10 @@ const activePromptText = computed<string>({
         return project_settings.value.pentesting_starting_prompt ?? "";
       case "reporting":
         return project_settings.value.reporting_starting_prompt ?? "";
+      case "foothold_scouting":
+        return project_settings.value.foothold_scouting_starting_prompt ?? "";
+      case "foothold_pentesting":
+        return project_settings.value.foothold_pentesting_starting_prompt ?? "";
     }
   },
   set(value) {
@@ -714,6 +818,12 @@ const activePromptText = computed<string>({
       case "reporting":
         project_settings.value.reporting_starting_prompt = value;
         break;
+      case "foothold_scouting":
+        project_settings.value.foothold_scouting_starting_prompt = value;
+        break;
+      case "foothold_pentesting":
+        project_settings.value.foothold_pentesting_starting_prompt = value;
+        break;
     }
   },
 });
@@ -726,17 +836,42 @@ const promptPlaceholders = [
   { placeholder: "{{ports}}", description: t("project.placeholder_ports") },
 ];
 
-// pentesting_starting_prompt is the only role template that also supports
-// {{attack_vector}} (the assigned vector's description) - see
+// The two foothold prompts are Foothold-scoped, not Target-scoped - a
+// completely different placeholder set from promptPlaceholders above, filled
+// in by the backend's render_foothold_prompt (common.py) rather than
+// render_target_prompt.
+const footholdPromptPlaceholders = [
+  { placeholder: "{{host}}", description: t("project.placeholder_foothold_host") },
+  { placeholder: "{{protocol}}", description: t("project.placeholder_foothold_protocol") },
+  { placeholder: "{{username}}", description: t("project.placeholder_foothold_username") },
+];
+
+// pentesting_starting_prompt is the only Target-scoped role template that
+// also supports {{attack_vector}} (the assigned vector's description) - see
 // pentesting_starting_prompt in the backend's project_scheme.py.
-const activePromptPlaceholders = computed(() =>
-  activePromptTab.value === "pentesting"
-    ? [
-        ...promptPlaceholders,
-        { placeholder: "{{attack_vector}}", description: t("project.placeholder_attack_vector") },
-      ]
-    : promptPlaceholders,
-);
+// foothold_pentesting_starting_prompt has the same role's own equivalent,
+// {{foothold_attack_vector}}, on top of the foothold placeholders above.
+const activePromptPlaceholders = computed(() => {
+  if (activePromptTab.value === "pentesting") {
+    return [
+      ...promptPlaceholders,
+      { placeholder: "{{attack_vector}}", description: t("project.placeholder_attack_vector") },
+    ];
+  }
+  if (activePromptTab.value === "foothold_pentesting") {
+    return [
+      ...footholdPromptPlaceholders,
+      {
+        placeholder: "{{foothold_attack_vector}}",
+        description: t("project.placeholder_foothold_attack_vector"),
+      },
+    ];
+  }
+  if (activePromptTab.value === "foothold_scouting") {
+    return footholdPromptPlaceholders;
+  }
+  return promptPlaceholders;
+});
 
 async function load_settings(projectID: string) {
   if (projectID.length === 0) {
@@ -857,6 +992,18 @@ function onPentestingModelSelected(model: OllamaModelData) {
 function onReportingModelSelected(model: OllamaModelData) {
   if (project_settings.value !== null) {
     project_settings.value.reporting_model_name = model.name;
+  }
+}
+
+function onFootholdScoutingModelSelected(model: OllamaModelData) {
+  if (project_settings.value !== null) {
+    project_settings.value.foothold_scouting_model_name = model.name;
+  }
+}
+
+function onFootholdPentestingModelSelected(model: OllamaModelData) {
+  if (project_settings.value !== null) {
+    project_settings.value.foothold_pentesting_model_name = model.name;
   }
 }
 

@@ -256,3 +256,34 @@ def test_delete_test_session_generic_error_maps_to_500(api_client, monkeypatch):
     )
     response = api_client.delete(f"/api/session/{SESSION_ID}")
     assert response.status_code == 500
+
+
+def test_get_session_footholds_happy_path(api_client, monkeypatch):
+    monkeypatch.setattr(
+        session_router.TestSessionService,
+        "get_session_footholds",
+        MagicMock(return_value=[]),
+    )
+    response = api_client.get(f"/api/session/{SESSION_ID}/footholds")
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+def test_get_session_footholds_missing_maps_to_404(api_client, monkeypatch):
+    monkeypatch.setattr(
+        session_router.TestSessionService,
+        "get_session_footholds",
+        MagicMock(side_effect=SessionDoesNotExistException("gone", SESSION_ID)),
+    )
+    response = api_client.get(f"/api/session/{SESSION_ID}/footholds")
+    assert response.status_code == 404
+
+
+def test_get_session_footholds_generic_error_maps_to_500(api_client, monkeypatch):
+    monkeypatch.setattr(
+        session_router.TestSessionService,
+        "get_session_footholds",
+        MagicMock(side_effect=RuntimeError("boom")),
+    )
+    response = api_client.get(f"/api/session/{SESSION_ID}/footholds")
+    assert response.status_code == 500

@@ -163,6 +163,28 @@ def render_target_prompt(template: str, target, attack_vector: Optional[str] = N
     return rendered
 
 
+def render_foothold_prompt(
+    template: str, foothold, foothold_attack_vector: Optional[str] = None
+) -> str:
+    """Substitutes a foothold starting-prompt template's {{host}}/
+    {{protocol}}/{{username}} placeholders with a real Foothold's fields -
+    the render_target_prompt sibling for foothold_scouting_starting_prompt/
+    foothold_pentesting_starting_prompt (project_scheme.py), which use
+    these instead of {{name}}/{{ipv4}}/etc since neither foothold role has
+    a Target to render against. {{foothold_attack_vector}} is only
+    replaced when `foothold_attack_vector` is given -
+    foothold_pentesting_starting_prompt is the only template that uses
+    it."""
+    rendered = (
+        template.replace("{{host}}", foothold.host or "Not defined")
+        .replace("{{protocol}}", foothold.protocol or "Not defined")
+        .replace("{{username}}", foothold.username or "Not defined")
+    )
+    if foothold_attack_vector is not None:
+        rendered = rendered.replace("{{foothold_attack_vector}}", foothold_attack_vector)
+    return rendered
+
+
 def render_target_scope_reminder(target_scope: Optional[dict]) -> str:
     if not target_scope:
         return ""

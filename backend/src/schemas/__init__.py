@@ -5,6 +5,7 @@ from .vulnerability_scheme import Vulnerability, VulnerabilityBase, ResponseVuln
 from .agent_log_scheme import AgentLog, AgentLogBase, AgentLogResponse, AgentLogType
 from .agent_run_scheme import AgentRun, AgentRunBase, AgentRunResponse, AgentRunState, AGENT_RUN_ROLES
 from .attack_vector_scheme import AttackVector, AttackVectorBase, ResponseAttackVector, AttackVectorStatus
+from .foothold_scheme import Foothold, FootholdBase, ResponseFoothold, FootholdAttackVector, FootholdAttackVectorBase, ResponseFootholdAttackVector
 from .test_session_scheme import (
     TestSession,
     TestSessionBase,
@@ -43,6 +44,8 @@ __all__ = [
     "AgentLog", "AgentLogBase", "AgentLogResponse", "AgentLogType",
     "AgentRun", "AgentRunBase", "AgentRunResponse", "AgentRunState", "AGENT_RUN_ROLES",
     "AttackVector", "AttackVectorBase", "ResponseAttackVector", "AttackVectorStatus",
+    "Foothold", "FootholdBase", "ResponseFoothold",
+    "FootholdAttackVector", "FootholdAttackVectorBase", "ResponseFootholdAttackVector",
     "TestSession", "TestSessionBase", "TestSessionResponse", "TestSessionDetailResponse", "TestSessionOutcome",
     "DEFAULT_LOG_PAGE_SIZE",
     "UserSettings", "UserSettingsBase", "ACCENT_COLOR_PRESETS", "user_settings_factory",

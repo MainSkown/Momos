@@ -107,19 +107,33 @@ type ToolName =
   | "dispatch_pentest_batch"
   | "request_report"
   | "run_scouting"
-  | "request_tool_access";
+  | "request_tool_access"
+  | "propose_foothold_vector"
+  | "finish_foothold_scouting"
+  | "report_foothold_outcome"
+  | "run_foothold_scouting"
+  | "dispatch_foothold_pentest_batch"
+  | "request_foothold_report";
 
 // Multi Agent mode's AgentLogResponse rows carry role/agent_run_id (always
 // "single_agent" for the Single Agent flow, never varying within one run -
 // see agent_service.py's _run_agent) - a divider is only ever meaningful
 // between two different Multi Agent sub-runs.
-type Role = "orchestrator" | "scouting" | "pentesting" | "reporting";
+type Role =
+  | "orchestrator"
+  | "scouting"
+  | "pentesting"
+  | "reporting"
+  | "foothold_scouting"
+  | "foothold_pentesting";
 
 const ROLE_LABELS: Record<Role, string> = {
   orchestrator: $t("agent_logs.role_orchestrator"),
   scouting: $t("agent_logs.role_scouting"),
   pentesting: $t("agent_logs.role_pentesting"),
   reporting: $t("agent_logs.role_reporting"),
+  foothold_scouting: $t("agent_logs.role_foothold_scouting"),
+  foothold_pentesting: $t("agent_logs.role_foothold_pentesting"),
 };
 
 function isKnownRole(role: string): role is Role {
@@ -144,6 +158,12 @@ const TOOL_LABELS: Record<ToolName, string> = {
   request_report: $t("agent_logs.tool_request_report"),
   run_scouting: $t("agent_logs.tool_run_scouting"),
   request_tool_access: $t("agent_logs.tool_request_tool_access"),
+  propose_foothold_vector: $t("agent_logs.tool_propose_foothold_vector"),
+  finish_foothold_scouting: $t("agent_logs.tool_finish_foothold_scouting"),
+  report_foothold_outcome: $t("agent_logs.tool_report_foothold_outcome"),
+  run_foothold_scouting: $t("agent_logs.tool_run_foothold_scouting"),
+  dispatch_foothold_pentest_batch: $t("agent_logs.tool_dispatch_foothold_pentest_batch"),
+  request_foothold_report: $t("agent_logs.tool_request_foothold_report"),
 };
 
 const TOOL_ICONS: Record<ToolName, string> = {
@@ -164,6 +184,12 @@ const TOOL_ICONS: Record<ToolName, string> = {
   request_report: "summarize",
   run_scouting: "travel_explore",
   request_tool_access: "verified_user",
+  propose_foothold_vector: "flag",
+  finish_foothold_scouting: "task_alt",
+  report_foothold_outcome: "fact_check",
+  run_foothold_scouting: "travel_explore",
+  dispatch_foothold_pentest_batch: "call_split",
+  request_foothold_report: "summarize",
 };
 
 function isKnownTool(toolName: string): toolName is ToolName {

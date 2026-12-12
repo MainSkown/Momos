@@ -65,13 +65,21 @@ const ws_client = useWebSocketClient();
 // HoverMenu's own labels (RUN_ROLE_LABELS below) - LogEntryList.vue owns
 // its own identical copy for the log-stream dividers, since the two
 // genuinely don't share any state, only the same label strings.
-type Role = "orchestrator" | "scouting" | "pentesting" | "reporting";
+type Role =
+  | "orchestrator"
+  | "scouting"
+  | "pentesting"
+  | "reporting"
+  | "foothold_scouting"
+  | "foothold_pentesting";
 
 const ROLE_LABELS: Record<Role, string> = {
   orchestrator: $t("agent_logs.role_orchestrator"),
   scouting: $t("agent_logs.role_scouting"),
   pentesting: $t("agent_logs.role_pentesting"),
   reporting: $t("agent_logs.role_reporting"),
+  foothold_scouting: $t("agent_logs.role_foothold_scouting"),
+  foothold_pentesting: $t("agent_logs.role_foothold_pentesting"),
 };
 
 // Unlike ROLE_LABELS above (only ever used for Multi Agent sub-run
@@ -83,7 +91,15 @@ const RUN_ROLE_LABELS: Record<string, string> = {
   single_agent: $t("settings.pipeline_mode_single_agent"),
 };
 
-const ROLE_SORT_ORDER = ["single_agent", "orchestrator", "scouting", "pentesting", "reporting"];
+const ROLE_SORT_ORDER = [
+  "single_agent",
+  "orchestrator",
+  "scouting",
+  "pentesting",
+  "reporting",
+  "foothold_scouting",
+  "foothold_pentesting",
+];
 
 // A run counts as "active" (not yet ended its task) while it's genuinely
 // working or blocked waiting on an interrupt approval - a deliberately

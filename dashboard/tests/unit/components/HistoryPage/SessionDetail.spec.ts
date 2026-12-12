@@ -1,8 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import { createTestingPinia } from "@pinia/testing";
 import SessionDetail from "@/components/HistoryPage/SessionDetail.vue";
-import type { ResponseAttackVector, TestSessionDetailResponse } from "@/api";
+import type { ResponseAttackVector, ResponseFoothold, TestSessionDetailResponse } from "@/api";
 
 vi.mock("vue-i18n", () => ({
   useI18n: () => ({ t: (key: string) => key }),
@@ -18,9 +18,10 @@ vi.mock("vue3-toastify", () => ({
 
 vi.mock("@/api", () => ({
   getTestSessionAttackVectors: vi.fn(),
+  getTestSessionFootholds: vi.fn(),
 }));
 
-import { getTestSessionAttackVectors } from "@/api";
+import { getTestSessionAttackVectors, getTestSessionFootholds } from "@/api";
 
 const SESSION_ID = "session-1";
 
@@ -58,6 +59,14 @@ const AttackVectorsStub = {
   template: "<div class=\"av-stub\" />",
 };
 
+// Same rationale as AttackVectorsStub above - lets the Footholds tab's
+// received `footholds` prop be asserted directly.
+const FootholdsStub = {
+  name: "FootholdsStub",
+  props: ["footholds", "emptyText"],
+  template: "<div class=\"fh-stub\" />",
+};
+
 function mountDetail() {
   const pinia = createTestingPinia({
     stubActions: true,
@@ -76,6 +85,7 @@ function mountDetail() {
       plugins: [pinia],
       stubs: {
         AttackVectors: AttackVectorsStub,
+        Footholds: FootholdsStub,
         SessionLogs: true,
       },
     },
@@ -83,6 +93,12 @@ function mountDetail() {
 }
 
 describe("SessionDetail.loadVectors error handling (fixed)", () => {
+  beforeEach(() => {
+    vi.mocked(getTestSessionFootholds).mockResolvedValue({
+      data: [] as ResponseFoothold[],
+    } as never);
+  });
+
   it("shows the error view on a real attack-vector API failure, instead of the same empty state as 'no attack vectors'", async () => {
     vi.mocked(getTestSessionAttackVectors).mockResolvedValue({
       data: undefined,
@@ -112,5 +128,54 @@ describe("SessionDetail.loadVectors error handling (fixed)", () => {
     expect(wrapper.text()).not.toContain("history.load_failed");
     const av = wrapper.findComponent(AttackVectorsStub);
     expect(av.props("vectors")).toEqual([]);
+  });
+});
+
+describe("SessionDetail footholds tab", () => {
+  beforeEach(() => {
+    vi.mocked(getTestSessionAttackVectors).mockResolvedValue({
+      data: [] as ResponseAttackVector[],
+    } as never);
+  });
+
+  it("loads session footholds and passes them to the Footholds tab", async () => {
+    const footholds = [
+      {
+        id: "foothold-1",
+        project_id: "project-1",
+        target_id: "target-1",
+        host: "10.0.0.5",
+        protocol: "ssh",
+        username: "admin",
+        scouted: true,
+        reachable: true,
+        unreachable_reason: null,
+        discovered_by_run_id: null,
+        test_session_id: SESSION_ID,
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-01T00:00:00Z",
+      },
+    ] as ResponseFoothold[];
+    vi.mocked(getTestSessionFootholds).mockResolvedValue({ data: footholds } as never);
+
+    const wrapper = mountDetail();
+    await flushPromises();
+
+    const fh = wrapper.findComponent(FootholdsStub);
+    expect(fh.exists()).toBe(true);
+    expect(fh.props("footholds")).toEqual(footholds);
+  });
+
+  it("shows the error view when the footholds API call fails", async () => {
+    vi.mocked(getTestSessionFootholds).mockResolvedValue({
+      data: undefined,
+      error: { message: "backend exploded" },
+    } as never);
+
+    const wrapper = mountDetail();
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("history.load_failed");
+    expect(wrapper.find(".retry-button").exists()).toBe(true);
   });
 });

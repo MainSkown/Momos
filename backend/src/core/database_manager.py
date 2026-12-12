@@ -18,6 +18,7 @@ from src.schemas.vulnerability_scheme import Vulnerability
 from src.schemas.agent_log_scheme import AgentLog, AgentLogType
 from src.schemas.agent_run_scheme import AgentRun
 from src.schemas.attack_vector_scheme import AttackVector, AttackVectorStatus
+from src.schemas.foothold_scheme import Foothold, FootholdAttackVector
 from src.schemas.test_session_scheme import (
     TestSession,
     TestSessionOutcome,
@@ -115,6 +116,10 @@ class DatabaseManager:
                 "scouting_starting_prompt",
                 "pentesting_starting_prompt",
                 "reporting_starting_prompt",
+                "foothold_scouting_model_name",
+                "foothold_pentesting_model_name",
+                "foothold_scouting_starting_prompt",
+                "foothold_pentesting_starting_prompt",
             ):
                 conn.execute(
                     text(
@@ -122,6 +127,15 @@ class DatabaseManager:
                         f"{_role_col} TEXT NOT NULL DEFAULT ''"
                     )
                 )
+            # Milestone 4's opt-in gate for the two foothold-pentesting
+            # roles - same BOOLEAN NOT NULL DEFAULT shape as allow_shell/
+            # allow_install_packages above.
+            conn.execute(
+                text(
+                    "ALTER TABLE projectsettings ADD COLUMN IF NOT EXISTS "
+                    "allow_foothold_pentesting BOOLEAN NOT NULL DEFAULT false"
+                )
+            )
             conn.execute(
                 text(
                     "ALTER TABLE vulnerability ADD COLUMN IF NOT EXISTS "
@@ -250,6 +264,10 @@ class DatabaseManager:
             conn.execute(text("ALTER TABLE attackvector ADD COLUMN IF NOT EXISTS session_id UUID"))
             # TEXT[] is what ARRAY(String) maps to - same as projectsettings.enabled_tools above.
             conn.execute(text("ALTER TABLE attackvector ADD COLUMN IF NOT EXISTS extra_tool_groups TEXT[]"))
+            # Milestone 4 - see agent_run_scheme.py's own comment on why
+            # this mirrors attack_vector_id's looseness (no REFERENCES
+            # constraint) exactly.
+            conn.execute(text("ALTER TABLE agentrun ADD COLUMN IF NOT EXISTS foothold_attack_vector_id UUID"))
             conn.commit()
 
         # Indexes for session_id (all three tables) and target_id
@@ -274,6 +292,25 @@ class DatabaseManager:
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_agentrun_target_id ON agentrun (target_id)"))
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_agentlog_target_id ON agentlog (target_id)"))
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_attackvector_target_id ON attackvector (target_id)"))
+            conn.commit()
+
+        # Foothold dedup race guard (see the Milestone 4 plan's Assumptions
+        # section) - a partial unique index so two concurrent
+        # open_foothold_session calls for the same (target, session, host,
+        # protocol, username) can't both insert a reachable row.
+        # Plain IF NOT EXISTS, not CONCURRENTLY - CONCURRENTLY can't run
+        # inside a transaction block, and every statement in this method
+        # runs inside one (conn.commit() on a plain connect(), not
+        # AUTOCOMMIT); foothold is also a brand-new table that's always
+        # empty at migration time, so CONCURRENTLY's only real benefit
+        # (not locking writes on a populated table) doesn't apply here.
+        with self.engine.connect() as conn:
+            conn.execute(
+                text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS ix_foothold_dedup ON foothold "
+                    "(target_id, test_session_id, host, protocol, username) WHERE reachable"
+                )
+            )
             conn.commit()
 
     def get_session(self):
@@ -745,6 +782,102 @@ class DatabaseManager:
         with Session(self.engine) as session:
             attack_vector.updated_at = datetime.now(timezone.utc)
             merged = session.merge(attack_vector)
+            session.commit()
+            session.refresh(merged)
+            return merged
+
+    # --- Managing Footholds ---
+    def add_foothold(self, foothold: Foothold) -> Foothold:
+        return self.add_to_database(foothold)
+
+    def get_foothold(self, foothold_id: str | uuid.UUID) -> Optional[Foothold]:
+        parsed_uuid = self._parse_uuid(foothold_id)
+
+        with Session(self.engine) as session:
+            return session.get(Foothold, parsed_uuid)
+
+    def get_footholds_for_target(
+        self,
+        target_id: str | uuid.UUID,
+        session_id: str | uuid.UUID | None = None,
+    ) -> List[Foothold]:
+        """Scoped to the target's CURRENT session the same way
+        get_attack_vectors_for_target is - see that method's own docstring
+        for the full reasoning, identical here. session_id is an optional
+        pre-resolved value for a caller already holding one in-process;
+        omitted, this falls back to resolving it from the database."""
+        parsed_uuid = self._parse_uuid(target_id)
+        if session_id is not None:
+            current_test_session_id = self._parse_uuid(session_id)
+        else:
+            latest = self.get_latest_session_for_target(parsed_uuid)
+            current_test_session_id = latest.id if latest is not None else None
+
+        with Session(self.engine) as session:
+            statement = select(Foothold).where(Foothold.target_id == parsed_uuid)
+            if current_test_session_id is not None:
+                statement = statement.where(Foothold.test_session_id == current_test_session_id)
+            statement = statement.order_by(Foothold.created_at)
+            return session.exec(statement).all()
+
+    def get_footholds_for_session(
+        self, session_id: str | uuid.UUID
+    ) -> List[Foothold]:
+        parsed_uuid = self._parse_uuid(session_id)
+
+        with Session(self.engine) as session:
+            statement = (
+                select(Foothold)
+                .where(Foothold.test_session_id == parsed_uuid)
+                .order_by(Foothold.created_at)
+            )
+            return session.exec(statement).all()
+
+    def update_foothold(self, foothold: Foothold) -> Foothold:
+        with Session(self.engine) as session:
+            foothold.updated_at = datetime.now(timezone.utc)
+            merged = session.merge(foothold)
+            session.commit()
+            session.refresh(merged)
+            return merged
+
+    # --- Managing Foothold Attack Vectors ---
+    def add_foothold_attack_vector(
+        self, foothold_attack_vector: FootholdAttackVector
+    ) -> FootholdAttackVector:
+        return self.add_to_database(foothold_attack_vector)
+
+    def get_foothold_attack_vector(
+        self, foothold_attack_vector_id: str | uuid.UUID
+    ) -> Optional[FootholdAttackVector]:
+        parsed_uuid = self._parse_uuid(foothold_attack_vector_id)
+
+        with Session(self.engine) as session:
+            return session.get(FootholdAttackVector, parsed_uuid)
+
+    def get_foothold_attack_vectors_for_foothold(
+        self, foothold_id: str | uuid.UUID
+    ) -> List[FootholdAttackVector]:
+        """Scoped by foothold_id alone - simpler than
+        get_footholds_for_target's own session scoping, since a single
+        Foothold's id is already the full scope a FootholdAttackVector
+        needs (it can't belong to more than one Foothold)."""
+        parsed_uuid = self._parse_uuid(foothold_id)
+
+        with Session(self.engine) as session:
+            statement = (
+                select(FootholdAttackVector)
+                .where(FootholdAttackVector.foothold_id == parsed_uuid)
+                .order_by(FootholdAttackVector.created_at)
+            )
+            return session.exec(statement).all()
+
+    def update_foothold_attack_vector(
+        self, foothold_attack_vector: FootholdAttackVector
+    ) -> FootholdAttackVector:
+        with Session(self.engine) as session:
+            foothold_attack_vector.updated_at = datetime.now(timezone.utc)
+            merged = session.merge(foothold_attack_vector)
             session.commit()
             session.refresh(merged)
             return merged

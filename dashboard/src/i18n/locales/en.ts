@@ -87,6 +87,10 @@ export const en = {
         placeholder_ipv6: "Target's IPv6 address",
         placeholder_ports: "Target's authorized ports",
         placeholder_attack_vector: "The assigned attack vector's description",
+        placeholder_foothold_host: "The Foothold's host address.",
+        placeholder_foothold_protocol: "The Foothold's connection protocol (e.g. ssh).",
+        placeholder_foothold_username: "The Foothold's username.",
+        placeholder_foothold_attack_vector: "The assigned local attack vector's description.",
         host_range: "Host range",
         host_range_placeholder: "Single IP, CIDR block, or comma-separated list",
         port_range_start: "Port range start",
@@ -142,12 +146,16 @@ export const en = {
         select_scouting_model: "Select Scouting Model",
         select_pentesting_model: "Select Pentesting Model",
         select_reporting_model: "Select Reporting Model",
+        select_foothold_scouting_model: "Select Foothold Scouting Model",
+        select_foothold_pentesting_model: "Select Foothold Pentesting Model",
         base_model: "Base Model",
         parsing_model: "Parsing Model",
         orchestrator_model: "Orchestrator Model",
         scouting_model: "Scouting Model",
         pentesting_model: "Pentesting Model",
         reporting_model: "Reporting Model",
+        foothold_scouting_model: "Foothold Scouting Model",
+        foothold_pentesting_model: "Foothold Pentesting Model",
         use_base_model: "Use base model",
         using_base_model: "Using base model ({model})",
         not_installed_title: "Model not installed",
@@ -205,6 +213,8 @@ export const en = {
         scouting_prompt_tab: "Scouting",
         pentesting_prompt_tab: "Pentesting",
         reporting_prompt_tab: "Reporting",
+        foothold_scouting_prompt_tab: "Foothold Scouting",
+        foothold_pentesting_prompt_tab: "Foothold Pentesting",
         should_interrupt: "Should Interrupt",
         enable_interruption: "Enable interruption handling",
         choose_tools: "Choose Tools",
@@ -216,6 +226,9 @@ export const en = {
         enable_allow_shell: "Raw terminal commands",
         allow_install_packages: "Allow Installing Packages",
         enable_allow_install_packages: "Install new Kali packages",
+        allow_foothold_pentesting: "Allow Foothold Pentesting",
+        allow_foothold_pentesting_tooltip: "Lets the pipeline run real commands against an internal system reached through a credential a pentesting agent recovered.",
+        enable_allow_foothold_pentesting: "Dispatch foothold pentesting",
         starting_prompt: "Starting Prompt",
         edit_prompt: "Edit Starting Prompt",
         pipeline_prompts_title: "Pipeline Prompts",
@@ -311,7 +324,8 @@ export const en = {
     overview: {
         summary: "Summary",
         agent_logs: "Agent Logs",
-        attack_vectors: "Attack Vectors"
+        attack_vectors: "Attack Vectors",
+        footholds: "Footholds"
     },
 
     attack_vectors: {
@@ -322,6 +336,14 @@ export const en = {
         status_tested_vulnerable: "Vulnerable",
         status_tested_not_vulnerable: "Not Vulnerable",
         status_inconclusive: "Inconclusive"
+    },
+
+    footholds: {
+        no_footholds_opened: "No footholds opened yet",
+        reachable: "Reachable",
+        unreachable: "Unreachable",
+        scouted: "Scouted",
+        not_scouted: "Not Scouted"
     },
 
     agent_logs: {
@@ -342,6 +364,14 @@ export const en = {
         tool_request_report: "Report Requested",
         tool_request_tool_access: "Tool Access Requested",
         tool_run_scouting: "Scouting Run",
+        role_foothold_scouting: "Foothold Scouting",
+        role_foothold_pentesting: "Foothold Pentesting",
+        tool_propose_foothold_vector: "Foothold Vector Proposed",
+        tool_finish_foothold_scouting: "Foothold Scouting Finished",
+        tool_report_foothold_outcome: "Foothold Outcome Reported",
+        tool_run_foothold_scouting: "Foothold Scouting Run",
+        tool_dispatch_foothold_pentest_batch: "Foothold Pentest Batch Dispatched",
+        tool_request_foothold_report: "Foothold Report Requested",
         role_orchestrator: "Orchestrator",
         role_scouting: "Scouting",
         role_pentesting: "Pentesting",
@@ -397,6 +427,7 @@ export const en = {
         load_failed: "Could not load this session",
         retry: "Retry",
         no_sessions_vectors: "This session has no attack vectors",
+        no_sessions_footholds: "This session has no footholds",
         active_duration: "Active",
         of_budget: "of {budget}",
         no_budget: "no fixed budget",
@@ -412,6 +443,7 @@ export const en = {
         reporting_model: "Reporting model",
         tab_attack_vectors: "Attack Vectors",
         tab_logs: "Logs",
+        tab_footholds: "Footholds",
         back_to_list: "Back to History",
         delete: "Delete session",
         delete_running_disabled: "A running session can't be deleted",

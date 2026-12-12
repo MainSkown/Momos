@@ -28,6 +28,8 @@ import pytest
 
 from src.core.agent import run_registry
 from src.schemas.agent_run_scheme import AgentRun, AgentRunState
+from src.schemas.foothold_scheme import Foothold, FootholdAttackVector
+from src.websocket import FootholdAttackVectorUpdate, FootholdUpdate
 
 
 @pytest.fixture(autouse=True)
@@ -298,6 +300,65 @@ class TestPersistRunState:
 
         assert saved.remaining_seconds == 0
 
+    async def test_passing_foothold_attack_vector_id_on_every_call_keeps_it_set(self):
+        """The 'safe when done right' half of the wipe-on-omission trap:
+        persist_run_state builds a brand-new AgentRun row on every call
+        (save_agent_run is a plain merge-by-id, not a partial update), so
+        a caller that passes foothold_attack_vector_id on every single
+        call for the same agent_run_id keeps it set across repeated
+        status updates."""
+        agent_run_id = str(uuid.uuid4())
+        foothold_attack_vector_id = str(uuid.uuid4())
+        self.fake_db_manager.save_agent_run.side_effect = lambda run: run
+
+        await run_registry.persist_run_state(
+            project_id=str(uuid.uuid4()),
+            target_id=str(uuid.uuid4()),
+            status=AgentRunState.RUNNING,
+            remaining_seconds=10,
+            agent_run_id=agent_run_id,
+            foothold_attack_vector_id=foothold_attack_vector_id,
+        )
+        second = await run_registry.persist_run_state(
+            project_id=str(uuid.uuid4()),
+            target_id=str(uuid.uuid4()),
+            status=AgentRunState.RUNNING,
+            remaining_seconds=5,
+            agent_run_id=agent_run_id,
+            foothold_attack_vector_id=foothold_attack_vector_id,
+        )
+
+        assert str(second.foothold_attack_vector_id) == foothold_attack_vector_id
+
+    async def test_omitting_foothold_attack_vector_id_on_a_later_call_wipes_it_back_to_none(self):
+        """The trap itself: persist_run_state builds a fresh AgentRun on
+        every call, so a second call for the same agent_run_id that omits
+        foothold_attack_vector_id silently wipes it back to None instead
+        of preserving whatever the first call set. This is deliberately
+        NOT fixed in this subtask - each future call site touching a
+        foothold sub-run is responsible for passing it on every call."""
+        agent_run_id = str(uuid.uuid4())
+        foothold_attack_vector_id = str(uuid.uuid4())
+        self.fake_db_manager.save_agent_run.side_effect = lambda run: run
+
+        await run_registry.persist_run_state(
+            project_id=str(uuid.uuid4()),
+            target_id=str(uuid.uuid4()),
+            status=AgentRunState.RUNNING,
+            remaining_seconds=10,
+            agent_run_id=agent_run_id,
+            foothold_attack_vector_id=foothold_attack_vector_id,
+        )
+        second = await run_registry.persist_run_state(
+            project_id=str(uuid.uuid4()),
+            target_id=str(uuid.uuid4()),
+            status=AgentRunState.RUNNING,
+            remaining_seconds=5,
+            agent_run_id=agent_run_id,
+        )
+
+        assert second.foothold_attack_vector_id is None
+
     async def test_an_invalid_agent_run_id_raises_before_any_database_call(self):
         with pytest.raises(ValueError):
             await run_registry.persist_run_state(
@@ -309,6 +370,57 @@ class TestPersistRunState:
             )
         self.fake_db_manager.save_agent_run.assert_not_called()
         self.fake_db_manager.upsert_agent_run.assert_not_called()
+
+
+class TestBroadcastFoothold:
+    async def test_sends_a_foothold_update_with_the_right_project_target_and_payload(
+        self, monkeypatch
+    ):
+        fake_ws_registry = AsyncMock()
+        monkeypatch.setattr(run_registry, "ws_registry", fake_ws_registry)
+        foothold = Foothold(
+            id=uuid.uuid4(),
+            project_id=uuid.uuid4(),
+            target_id=uuid.uuid4(),
+            host="10.0.0.5",
+            protocol="ssh",
+            username="www-data",
+        )
+
+        await run_registry.broadcast_foothold(foothold)
+
+        fake_ws_registry.send_message.assert_called_once()
+        (sent,), _ = fake_ws_registry.send_message.call_args
+        assert isinstance(sent, FootholdUpdate)
+        assert sent.project_id == str(foothold.project_id)
+        assert sent.target_id == str(foothold.target_id)
+        assert sent.foothold.id == foothold.id
+        assert sent.foothold.host == "10.0.0.5"
+
+
+class TestBroadcastFootholdAttackVector:
+    async def test_sends_a_foothold_attack_vector_update_with_the_right_payload(
+        self, monkeypatch
+    ):
+        fake_ws_registry = AsyncMock()
+        monkeypatch.setattr(run_registry, "ws_registry", fake_ws_registry)
+        vector = FootholdAttackVector(
+            id=uuid.uuid4(),
+            foothold_id=uuid.uuid4(),
+            project_id=uuid.uuid4(),
+            target_id=uuid.uuid4(),
+            description="SUID binary on /usr/local/bin/backup",
+        )
+
+        await run_registry.broadcast_foothold_attack_vector(vector)
+
+        fake_ws_registry.send_message.assert_called_once()
+        (sent,), _ = fake_ws_registry.send_message.call_args
+        assert isinstance(sent, FootholdAttackVectorUpdate)
+        assert sent.project_id == str(vector.project_id)
+        assert sent.target_id == str(vector.target_id)
+        assert sent.vector.id == vector.id
+        assert sent.vector.description == "SUID binary on /usr/local/bin/backup"
 
 
 class TestStartSubRun:
@@ -339,6 +451,34 @@ class TestStartSubRun:
         )
 
         assert str(result.id) in run_registry.live_runs_for_target[target_id]
+
+    async def test_foothold_attack_vector_id_is_stamped_onto_the_persisted_run(self):
+        target_id = str(uuid.uuid4())
+        foothold_attack_vector_id = str(uuid.uuid4())
+        self.fake_db_manager.add_to_database.side_effect = lambda run: run
+
+        result = await run_registry.start_sub_run(
+            project_id=str(uuid.uuid4()),
+            target_id=target_id,
+            role="pentesting",
+            parent_run_id=None,
+            foothold_attack_vector_id=foothold_attack_vector_id,
+        )
+
+        assert str(result.foothold_attack_vector_id) == foothold_attack_vector_id
+
+    async def test_omitting_foothold_attack_vector_id_leaves_it_none(self):
+        target_id = str(uuid.uuid4())
+        self.fake_db_manager.add_to_database.side_effect = lambda run: run
+
+        result = await run_registry.start_sub_run(
+            project_id=str(uuid.uuid4()),
+            target_id=target_id,
+            role="pentesting",
+            parent_run_id=None,
+        )
+
+        assert result.foothold_attack_vector_id is None
 
 
 class TestCleanupSubRun:

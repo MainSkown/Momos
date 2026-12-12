@@ -145,6 +145,24 @@ def test_render_target_prompt_empty_ports_is_not_defined():
     assert result == "Not defined"
 
 
+# --- render_foothold_prompt ---
+
+
+def test_render_foothold_prompt_substitutes_every_placeholder():
+    foothold = SimpleNamespace(host="10.0.0.5", protocol="ssh", username="bob")
+    template = "{{host}}|{{protocol}}|{{username}}|{{foothold_attack_vector}}"
+    result = common.render_foothold_prompt(template, foothold)
+    assert result == "10.0.0.5|ssh|bob|{{foothold_attack_vector}}"
+
+
+def test_render_foothold_prompt_attack_vector_substituted_when_given():
+    foothold = SimpleNamespace(host="10.0.0.5", protocol="ssh", username="bob")
+    result = common.render_foothold_prompt(
+        "vector: {{foothold_attack_vector}}", foothold, foothold_attack_vector="sudo -l shows NOPASSWD"
+    )
+    assert result == "vector: sudo -l shows NOPASSWD"
+
+
 # --- render_target_scope_reminder ---
 
 

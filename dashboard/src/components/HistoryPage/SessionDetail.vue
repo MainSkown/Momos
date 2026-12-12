@@ -76,6 +76,17 @@
           class="radio-input"
         />
         <label for="session-tab-logs" class="radio-label">{{ $t("history.tab_logs") }}</label>
+
+        <input
+          id="session-tab-footholds"
+          type="radio"
+          value="footholds"
+          v-model="activeTab"
+          class="radio-input"
+        />
+        <label for="session-tab-footholds" class="radio-label">
+          {{ $t("history.tab_footholds") }}
+        </label>
       </div>
 
       <div class="session-tab-body">
@@ -96,6 +107,12 @@
           :session-id="sessionId"
           :jump-to-run-id="jumpToRunId"
         />
+        <Footholds
+          v-show="activeTab === 'footholds'"
+          class="session-footholds"
+          :footholds="footholds"
+          :empty-text="$t('history.no_sessions_footholds')"
+        />
       </div>
     </template>
   </div>
@@ -106,8 +123,14 @@ import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { toast } from "vue3-toastify";
 import { useMomosStore } from "@/store/momos_store";
-import { getTestSessionAttackVectors, type ResponseAttackVector } from "@/api";
+import {
+  getTestSessionAttackVectors,
+  getTestSessionFootholds,
+  type ResponseAttackVector,
+  type ResponseFoothold,
+} from "@/api";
 import AttackVectors from "../OverviewPage/AttackVectors.vue";
+import Footholds from "../OverviewPage/Footholds.vue";
 import SessionLogs from "./SessionLogs.vue";
 import { formatDateTime, formatDuration, OUTCOME_CLASS, OUTCOME_LABEL_KEYS } from "./historyUtils";
 
@@ -122,9 +145,10 @@ const emit = defineEmits<{
   back: [];
 }>();
 
-const activeTab = ref<"vectors" | "logs">("vectors");
+const activeTab = ref<"vectors" | "logs" | "footholds">("vectors");
 const jumpToRunId = ref<string | null>(null);
 const vectors = ref<ResponseAttackVector[]>([]);
+const footholds = ref<ResponseFoothold[]>([]);
 
 const detail = computed(() => store.getSessionDetail(props.sessionId));
 
@@ -218,6 +242,18 @@ async function loadVectors() {
   vectors.value = result.data ?? [];
 }
 
+async function loadFootholds() {
+  const result = await getTestSessionFootholds({
+    path: { session_id: props.sessionId },
+  });
+
+  if (result.error) {
+    throw new Error(JSON.stringify(result.error));
+  }
+
+  footholds.value = result.data ?? [];
+}
+
 function onSelectVector(vector: ResponseAttackVector) {
   // assigned_run_id (the pentesting run actually testing it) is usually
   // the more useful jump target once one exists; discovered_by_run_id
@@ -235,6 +271,7 @@ async function loadSessionData() {
     await store.loadSessionDetail(props.sessionId);
     await store.loadTargets(detail.value?.project_id ?? store.openedProject);
     await loadVectors();
+    await loadFootholds();
   } catch (err) {
     // loadSessionDetail/loadTargets/loadVectors all throw on a failed/
     // empty response (same pattern as deleteProject/loadAttackVectors) -
@@ -365,7 +402,8 @@ onMounted(loadSessionData);
 }
 
 .session-vectors,
-.session-logs-panel {
+.session-logs-panel,
+.session-footholds {
   flex: 1;
   min-height: 0;
   min-width: 0;

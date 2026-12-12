@@ -63,6 +63,7 @@ class OrchestratorAgent:
         reasoning: Optional[bool] = None,
         context_window: Optional[int] = None,
         should_interrupt: bool = False,
+        allow_foothold_pentesting: bool = False,
     ):
         self.project_id = project_id
         self.target_id = target_id
@@ -73,6 +74,7 @@ class OrchestratorAgent:
         self.context_window = context_window or common.DEFAULT_CONTEXT_WINDOW_FALLBACK
         self.should_interrupt = should_interrupt
         self._scouting_done = False
+        self._allow_foothold_pentesting = allow_foothold_pentesting
 
         self.tools = agent_tools.build_orchestrator_agent_tools(
             project_id,
@@ -80,6 +82,7 @@ class OrchestratorAgent:
             agent_run_id,
             should_interrupt,
             self._mark_scouting_done,
+            allow_foothold_pentesting,
         )
 
         self.changeModel(model_name=model_name, reasoning=reasoning)
@@ -143,6 +146,49 @@ class OrchestratorAgent:
                 'them, call request_report for anything "tested_vulnerable" and not yet '
                 "[reported], and stop once nothing pending/testing remains."
             )
+
+        # Footholds are a separate board from the one above - each Foothold
+        # gets its own local attack vectors (FootholdAttackVector, not
+        # AttackVector), discovered only once a pentesting sub-agent opens
+        # one via open_foothold_session. Rendered every turn regardless of
+        # self._allow_foothold_pentesting so the orchestrator always sees
+        # what sub-agents found; only the dispatch note below is gated by
+        # the toggle, since that's the only thing it actually controls.
+        footholds = db_manager.get_footholds_for_target(
+            self.target_id, session_id=run_registry.current_session_id_for_target(self.target_id)
+        )
+        lines.append("")
+        lines.append("### Footholds (live)")
+        if not footholds:
+            lines.append("(none discovered yet)")
+        else:
+            for f in footholds:
+                flags = []
+                flags.append(
+                    "reachable" if f.reachable else f"UNREACHABLE ({f.unreachable_reason or 'unknown reason'})"
+                )
+                flags.append("scouted" if f.scouted else "not yet scouted")
+                lines.append(f"- {f.id}: {f.username}@{f.host} ({f.protocol}) - {', '.join(flags)}")
+
+                fv_lines_added = False
+                foothold_vectors = db_manager.get_foothold_attack_vectors_for_foothold(f.id)
+                by_fv_status: dict = {}
+                for v in foothold_vectors:
+                    by_fv_status.setdefault(v.status.value, []).append(v)
+                for status in _STATUS_DISPLAY_ORDER:
+                    group = by_fv_status.get(status)
+                    if not group:
+                        continue
+                    fv_lines_added = True
+                    lines.append(f"  {status} ({len(group)}):")
+                    for v in group:
+                        reported = " [reported]" if v.linked_vulnerability_id else ""
+                        note = ""
+                        if status == AttackVectorStatus.PENDING.value and not self._allow_foothold_pentesting:
+                            note = " (found, but foothold pentesting is disabled for this project - cannot dispatch)"
+                        lines.append(f"    - {v.id}: {v.description}{reported}{note}")
+                if not fv_lines_added and f.scouted:
+                    lines.append("  (no local attack vectors proposed)")
 
         return SystemMessage(content="\n".join(lines))
 
@@ -211,10 +257,39 @@ class OrchestratorAgent:
         )
         if any(v.status in (AttackVectorStatus.PENDING, AttackVectorStatus.TESTING) for v in vectors):
             return False
-        return not any(
+        if any(
             v.status == AttackVectorStatus.TESTED_VULNERABLE and v.linked_vulnerability_id is None
             for v in vectors
-        )
+        ):
+            return False
+
+        # Foothold conditions only apply when this project has foothold
+        # pentesting enabled - with the toggle off, an unscouted or
+        # pending Foothold is reported in context (see
+        # _render_context_message) but never blocks completion, since
+        # there's no tool the orchestrator could even call to act on it.
+        if self._allow_foothold_pentesting:
+            footholds = db_manager.get_footholds_for_target(
+                self.target_id, session_id=run_registry.current_session_id_for_target(self.target_id)
+            )
+            for f in footholds:
+                if not f.reachable:
+                    continue
+                if not f.scouted:
+                    return False
+                foothold_vectors = db_manager.get_foothold_attack_vectors_for_foothold(f.id)
+                if any(
+                    v.status in (AttackVectorStatus.PENDING, AttackVectorStatus.TESTING)
+                    for v in foothold_vectors
+                ):
+                    return False
+                if any(
+                    v.status == AttackVectorStatus.TESTED_VULNERABLE and v.linked_vulnerability_id is None
+                    for v in foothold_vectors
+                ):
+                    return False
+
+        return True
 
     async def start_agent(
         self,

@@ -98,13 +98,22 @@ const props = defineProps<{
 const PAGE_SIZE = 200;
 const SEARCH_DEBOUNCE_MS = 350;
 
-type RoleOption = "single_agent" | "orchestrator" | "scouting" | "pentesting" | "reporting";
+type RoleOption =
+  | "single_agent"
+  | "orchestrator"
+  | "scouting"
+  | "pentesting"
+  | "reporting"
+  | "foothold_scouting"
+  | "foothold_pentesting";
 const ROLE_OPTIONS: RoleOption[] = [
   "single_agent",
   "orchestrator",
   "scouting",
   "pentesting",
   "reporting",
+  "foothold_scouting",
+  "foothold_pentesting",
 ];
 const ROLE_LABEL_KEYS: Record<RoleOption, string> = {
   single_agent: "settings.pipeline_mode_single_agent",
@@ -112,6 +121,8 @@ const ROLE_LABEL_KEYS: Record<RoleOption, string> = {
   scouting: "agent_logs.role_scouting",
   pentesting: "agent_logs.role_pentesting",
   reporting: "agent_logs.role_reporting",
+  foothold_scouting: "agent_logs.role_foothold_scouting",
+  foothold_pentesting: "agent_logs.role_foothold_pentesting",
 };
 
 function roleLabel(role: string): string {

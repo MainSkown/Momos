@@ -16,6 +16,7 @@ from src.schemas.project_scheme import (
 )
 from src.schemas.agent_run_scheme import AgentRun, AgentRunState
 from src.schemas.attack_vector_scheme import AttackVector
+from src.schemas.foothold_scheme import Foothold, FootholdAttackVector
 from src.schemas.test_session_scheme import TestSession, TestSessionOutcome
 from src.utils.exceptions import (
     ProjectDoesNotExistException,
@@ -721,6 +722,7 @@ class AgentService:
                 reasoning=reasoning,
                 context_window=context_window,
                 should_interrupt=project_settings.should_interrupt,
+                allow_foothold_pentesting=project_settings.allow_foothold_pentesting,
             )
         except Exception as e:
             print(f"Could not prepare orchestrator run for target {target_id}: {e}")
@@ -888,6 +890,18 @@ class AgentService:
     def get_attack_vectors(project_id: str, target_id: str) -> List[AttackVector]:
         AgentService._get_owned_target(project_id, target_id)
         return db_manager.get_attack_vectors_for_target(target_id)
+
+    @staticmethod
+    def get_footholds(project_id: str, target_id: str) -> List[Foothold]:
+        AgentService._get_owned_target(project_id, target_id)
+        return db_manager.get_footholds_for_target(target_id)
+
+    @staticmethod
+    def get_foothold_attack_vectors(
+        project_id: str, target_id: str, foothold_id: str
+    ) -> List[FootholdAttackVector]:
+        AgentService._get_owned_target(project_id, target_id)
+        return db_manager.get_foothold_attack_vectors_for_foothold(foothold_id)
 
     @staticmethod
     def get_run_tree(project_id: str, target_id: str) -> List[AgentRun]:
