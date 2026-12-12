@@ -42,9 +42,11 @@
   </div>
 
   {% for section in target_sections %}
-    {% set target = section %}
-    {% set vulnerabilities = section.vulnerabilities %}
-    {% include "_target_section.html" %}
+    <div class="target-page-break">
+      {% set target = section %}
+      {% set vulnerabilities = section.vulnerabilities %}
+      {% include "_target_section.html" %}
+    </div>
   {% endfor %}
 </body>
 </html>

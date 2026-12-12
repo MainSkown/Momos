@@ -106,23 +106,23 @@ h3 {
   text-transform: uppercase;
 }
 
-.severity-critical {
+.severity-badge.severity-critical {
   background-color: #db1212;
 }
 
-.severity-high {
+.severity-badge.severity-high {
   background-color: #ef4444;
 }
 
-.severity-medium {
+.severity-badge.severity-medium {
   background-color: #f87171;
 }
 
-.severity-low {
+.severity-badge.severity-low {
   background-color: #fca5a5;
 }
 
-.severity-informational {
+.severity-badge.severity-informational {
   background-color: #a3a3a3;
 }
 
@@ -167,6 +167,6 @@ h3 {
   background: #f0f0f0;
 }
 
-.target-section {
+.target-page-break {
   page-break-before: always;
 }
