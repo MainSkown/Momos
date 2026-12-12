@@ -12,6 +12,15 @@ ENV PYTHONUNBUFFERED=1 \
 
 COPY --from=ghcr.io/astral-sh/uv:0.12.21 /uv /usr/local/bin/uv
 
+# WeasyPrint's native runtime libraries (https://doc.courtbouillon.org/weasyprint/stable/first_steps.html)
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        libpango-1.0-0 \
+        libpangoft2-1.0-0 \
+        libharfbuzz-subset0 \
+        fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /opt/pysetup
 COPY pyproject.toml uv.lock ./
 

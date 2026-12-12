@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{{ project_name }} - Report</title>
+  <style>{% include "report.css" %}</style>
+</head>
+<body>
+  <div class="report-header">
+    <h1>{{ project_name }}</h1>
+    <div class="generated-at">Generated {{ generated_at }}</div>
+  </div>
+
+  {% if authorization %}
+  <div class="authorization-section">
+    <h2>Authorization &amp; scope</h2>
+    <table class="target-meta">
+      <tr><td class="meta-label">Acknowledged by</td><td>{{ authorization.acknowledged_by }}</td></tr>
+      <tr><td class="meta-label">Acknowledged at</td><td>{{ authorization.acknowledged_at }}</td></tr>
+      <tr><td class="meta-label">Host range</td><td>{{ authorization.host_range }}</td></tr>
+      <tr><td class="meta-label">Port range</td><td>{{ authorization.port_range_start }}-{{ authorization.port_range_end }}</td></tr>
+      <tr><td class="meta-label">Description</td><td>{{ authorization.description }}</td></tr>
+    </table>
+  </div>
+  {% endif %}
+
+  <div class="executive-summary-section">
+    <h2>Executive summary</h2>
+    <table class="severity-counts-table">
+      <tr>
+        <th>Critical</th><th>High</th><th>Medium</th><th>Low</th><th>Informational</th>
+      </tr>
+      <tr>
+        <td>{{ severity_counts.critical }}</td>
+        <td>{{ severity_counts.high }}</td>
+        <td>{{ severity_counts.medium }}</td>
+        <td>{{ severity_counts.low }}</td>
+        <td>{{ severity_counts.informational }}</td>
+      </tr>
+    </table>
+    <p>{{ executive_summary }}</p>
+  </div>
+
+  {% for section in target_sections %}
+    {% set target = section %}
+    {% set vulnerabilities = section.vulnerabilities %}
+    {% include "_target_section.html" %}
+  {% endfor %}
+</body>
+</html>

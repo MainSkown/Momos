@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{{ target.name }} - Report</title>
+  <style>{% include "report.css" %}</style>
+</head>
+<body>
+  <div class="report-header">
+    <h1>{{ project_name }}</h1>
+    <div class="generated-at">Generated {{ generated_at }}</div>
+  </div>
+
+  {% include "_target_section.html" %}
+</body>
+</html>
