@@ -107,7 +107,7 @@ def custom_openapi():
         return app.openapi_schema
 
     openapi_schema = get_openapi(
-        title="Momos Backend API", version="0.0.1", routes=app.routes
+        title="Momos Backend API", version="1.0.0", routes=app.routes
     )
 
     openapi_schema["servers"] = [{"url": ""}]  # App uses proxies to communicate
