@@ -31,6 +31,9 @@ services:
     build:
       context: ./dashboard
       target: production-stage
+    depends_on:
+      momos-backend:
+        condition: service_started
     ports:
       - "8080:80"
     networks:
