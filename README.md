@@ -29,7 +29,7 @@ Requirements:
 Start the stack from the project root:
 
 ```bash
-sudo docker compose up
+docker compose up
 ```
 
 Once the containers are up, open the dashboard at `http://localhost:8080`. The dashboard talks to the backend API and websocket endpoints through its own nginx proxy, so no other ports need to be exposed for normal use.
@@ -43,7 +43,7 @@ Database credentials and the default Ollama connection are configured via a root
 For local development, use the dev compose override instead. It adds hot-reloading for both the dashboard and the backend, and exposes the backend API and database ports directly:
 
 ```bash
-sudo docker compose -f docker-compose.yml -f docker-compose.dev.yml up --watch
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up --watch
 ```
 
 - Dashboard (Vite dev server): `http://localhost:5173`
