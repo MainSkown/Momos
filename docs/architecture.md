@@ -38,8 +38,9 @@ tools (`backend/src/core/agent/agent_tools/roles/orchestrator_tools.py`):
 - `run_scouting()` spawns a `ScoutingAgent` sub-run against the target.
   Scouting enumerates the target thoroughly and calls
   `propose_attack_vector` for every concrete candidate worth testing
-  (e.g. "vsftpd 2.3.4 on port 21 - check for the known backdoor"),
-  recorded as `AttackVector` rows with status `pending`.
+  (e.g. name "vsftpd 2.3.4 backdoor", port 21, with a description of the
+  evidence and the next test), recorded as `AttackVector` rows with
+  status `pending`.
 - `dispatch_pentest_batch(vector_ids, tool_groups=None)` spawns one
   `PentestingAgent` sub-run per given vector id, running them
   concurrently (bounded by the project's `max_concurrent_agents`), and
@@ -71,9 +72,10 @@ Each sub-agent role has one job:
   attack vectors. It never exploits anything itself and has no
   `report_vulnerability`/`log_attack_attempt` tool.
 - **Pentesting** (`PentestingAgent`) is handed exactly one assigned
-  attack vector's description and tests only that vector, then calls
-  `report_outcome("vulnerable" | "not_vulnerable" | "inconclusive", summary,
-  new_vectors=[...])` exactly once. `report_outcome` is refused until the
+  attack vector (its name, port and description) and tests only that
+  vector, then calls `report_outcome("vulnerable" | "not_vulnerable" |
+  "inconclusive", summary, new_vectors=[{name, port, description}, ...])`
+  exactly once. `report_outcome` is refused until the
   agent has made at least one real tool call against the target
   (`_require_tested`), and a `"vulnerable"` claim is further checked
   against the run's own raw tool output
@@ -198,6 +200,26 @@ board can keep growing over the course of a run, not just at the start.
 Every vector is also scoped to the `TestSession` it was created in
 (`session_id`), so a fresh run doesn't see a previous session's leftover
 vectors.
+
+A vector has three fields, defined once in `VectorContentBase`
+(`backend/src/schemas/attack_vector_scheme.py`) and shared by `AttackVector`
+and `FootholdAttackVector`: `name` (1-80 characters, the only text a board
+card shows), `port` (optional integer 1-65535, empty for vectors not tied to
+one port, such as credential reuse) and `description` (1-2000 characters,
+holding the evidence already observed - the command run, its key output,
+version or banner - and what to test next, so the tester does not repeat
+the enumeration). `VectorProposal` is the validated input that the propose
+tools and `new_vectors` accept. Validation is strict: one invalid item
+rejects the whole call with an error naming the item and field, and nothing
+is saved. Duplicates are matched on case-insensitive name plus port, not on
+description text; a repeat within one batch is skipped, and scouting also
+skips repeats across the whole run, including after a resume. The
+orchestrator's board and the Single Agent board (re-sent every turn) show one
+line per vector: id, name, port when set, and the first 200 characters of the
+description. The assigned pentesting agent and the `{{attack_vector}}` and
+`{{foothold_attack_vector}}` prompt placeholders get the full brief. At
+backend start, existing databases are migrated: `name` is filled from the
+first 80 characters of the old description and `port` stays empty.
 
 ## Tool-groups and tool-access model
 

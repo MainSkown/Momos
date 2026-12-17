@@ -108,7 +108,8 @@ credential.
 - **Edit prompt** opens the starting-prompt editor for every pipeline role,
   with the placeholders each prompt supports (`{{name}}`, `{{description}}`,
   `{{ipv4}}`, `{{ipv6}}`, `{{ports}}`, plus `{{attack_vector}}` for the
-  pentesting prompt and the foothold-specific placeholders for the two
+  pentesting prompt, which expands to the vector's name, port and
+  description, and the foothold-specific placeholders for the two
   foothold prompts) listed right below the editor.
 
 Every model picker is disabled while a scan is actively running on the
@@ -160,9 +161,11 @@ sub-run until you respond.
 
 The Overview page also shows you what's happening while a run is live: the
 **Attack Vectors** board (vectors organized into Pending / Testing / Tested
-Vulnerable / Tested Not Vulnerable / Inconclusive columns), **Agent Logs**
-(the live log stream, with a hoverable count of how many agents are
-currently active and their context-window usage), and the **User Console**
+Vulnerable / Tested Not Vulnerable / Inconclusive columns; each card shows
+the vector's name, and hovering it shows the port and full description),
+**Agent Logs** (the live log stream, with a hoverable count of how many
+agents are currently active and their context-window usage), and the
+**User Console**
 (a direct root/momos shell into the same Kali container the agent is using,
 if you want to look around yourself).
 
@@ -195,7 +198,8 @@ actively running; non-running sessions can be deleted.
 Click a session to open its detail view, which has three tabs:
 
 - **Attack Vectors** — the same board used on the Overview page, but scoped
-  to this one session's results (read-only).
+  to this one session's results (read-only). Hover a card for its port and
+  description.
 - **Footholds** — any internal systems the agent reached via a recovered
   credential during this session, each expandable to show the attack
   vectors tested against it.

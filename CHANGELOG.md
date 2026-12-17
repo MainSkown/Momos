@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Attack vector name, port and description
+
+- Attack vectors and foothold attack vectors have a short `name`, an optional `port` and a `description` for the evidence and the next test, replacing the single free-text description.
+- Agents record the command run, its key output and the next test in the description, so the agent testing a vector does not repeat the enumeration.
+- Proposals are validated strictly: one invalid item rejects the whole call. Duplicates are detected by name and port.
+- The dashboard shows only the name on vector cards; hovering a card shows its port and full description.
+- Existing vectors are migrated automatically at backend start; `name` is taken from the first 80 characters of the old description.
+
 ## [1.0.0] - 2026-12-12
 
 ### Project scope & authorization
