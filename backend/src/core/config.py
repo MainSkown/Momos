@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import Optional
 from urllib.parse import quote
 
@@ -42,6 +43,10 @@ class Settings(BaseSettings):
     # has a chance to run and self-provision one on first boot - see
     # docs/plans/milestone-3-remote-ollama-connection.md Part E.
     APP_ENCRYPTION_KEY: Optional[str] = None
+
+    # Read-only folder of local .gguf weights the dashboard can import; mounted
+    # from ./data/models on the host by docker-compose.yml.
+    MODELS_DIR: Path = Path("/data/models")
 
     # Tell Pydantic to look for the .env file in the root directory
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")

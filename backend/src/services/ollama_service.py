@@ -1,4 +1,5 @@
-from src.core import ollama_manager, db_manager
+from src.core import ollama_manager, db_manager, settings
+from src.core.local_weights import list_weights, resolve_weights_file
 from src.core.ollama_manager import capabilities_from_show_info
 from src.websocket import ws_registry, ModelPullingUpdate, WsTypes
 from src.schemas import (
@@ -6,11 +7,15 @@ from src.schemas import (
     OllamaModelData,
     parse_parameter_size,
     OllamaQueueDetails,
+    OllamaDownloadProgress,
+    LocalWeightsEntry,
+    LocalWeightsList,
 )
 from src.utils.exceptions import (
     ModelAlreadyDownloadedException,
     ModelAlreadyDownloadingException,
 )
+from src.utils.model_names import normalize_model_name
 import asyncio
 
 
@@ -23,7 +28,11 @@ class OllamaService:
     _queued_models: list[str] = []
     _worker_task: asyncio.Task | None = None
 
-    # Guards the check-then-act in download_model: the "already
+    # Model name -> weights filename for queued jobs that import a local file;
+    # a queued name that is absent here is a registry pull.
+    _import_sources: dict[str, str] = {}
+
+    # Guards the check-then-act in _enqueue: the "already
     # queued/downloaded" check and the _queued_models.append below it must
     # be atomic, or two concurrent calls for the same model can both pass
     # the check before either appends.
@@ -66,6 +75,20 @@ class OllamaService:
         except Exception as e:
             raise RuntimeError(f"Could not list available models: {str(e)}")
 
+    @staticmethod
+    def get_local_weights() -> LocalWeightsList:
+        weights = list_weights(settings.MODELS_DIR)
+        return LocalWeightsList(
+            directory=str(settings.MODELS_DIR),
+            files=[
+                LocalWeightsEntry(
+                    filename=weight.filename,
+                    size_gb=round(weight.size_bytes / (1024**3), 2),
+                )
+                for weight in weights
+            ],
+        )
+
     @classmethod
     def get_download_queue(cls):
         return OllamaQueueDetails(
@@ -73,7 +96,22 @@ class OllamaService:
         )
 
     @classmethod
-    async def download_model(cls, model_name: str):
+    async def download_model(cls, model_name: str) -> str:
+        name = normalize_model_name(model_name)
+        await cls._enqueue(name)
+        cls._ensure_worker_running()
+        return name
+
+    @classmethod
+    async def import_model(cls, model_name: str, weights_file: str) -> str:
+        name = normalize_model_name(model_name)
+        resolve_weights_file(settings.MODELS_DIR, weights_file)
+        await cls._enqueue(name, weights_file)
+        cls._ensure_worker_running()
+        return name
+
+    @classmethod
+    async def _enqueue(cls, model_name: str, weights_file: str | None = None):
         async with cls._download_lock:
             if model_name == cls._current_download or model_name in cls._queued_models:
                 raise ModelAlreadyDownloadingException(
@@ -87,11 +125,11 @@ class OllamaService:
                     f"Model {model_name} already downloaded", model_name
                 )
 
+            if weights_file is not None:
+                cls._import_sources[model_name] = weights_file
             cls._queued_models.append(model_name)
             await cls._download_queue.put(model_name)
 
-        cls._ensure_worker_running()
-        
     @classmethod
     def _ensure_worker_running(cls):
         """Starts the background worker loop if it isn't already running."""
@@ -107,17 +145,39 @@ class OllamaService:
             if model_name in cls._queued_models:
                 cls._queued_models.remove(model_name)
             
-            try:        
-                async for progress in ollama_manager.pull_model(model_name):
-                    update = ModelPullingUpdate(
-                        progress=progress, type=WsTypes.ModelPullingUpdate
+            try:
+                async for progress in cls._start_job(model_name):
+                    await ws_registry.send_message(
+                        ModelPullingUpdate(progress=progress, type=WsTypes.ModelPullingUpdate)
                     )
-                    await ws_registry.send_message(update)
             except Exception as e:
                 print(f"Error while downloading model {model_name}: {e}")
+                await cls._report_failure(model_name, e)
             finally:
                 cls._current_download = None
+                cls._import_sources.pop(model_name, None)
                 cls._download_queue.task_done()
+
+    @classmethod
+    def _start_job(cls, model_name: str):
+        weights_file = cls._import_sources.get(model_name)
+        if weights_file is None:
+            return ollama_manager.pull_model(model_name)
+        weights_path = resolve_weights_file(settings.MODELS_DIR, weights_file)
+        return ollama_manager.import_weights(model_name, weights_path)
+
+    @staticmethod
+    async def _report_failure(model_name: str, error: Exception):
+        failure = OllamaDownloadProgress(
+            model=model_name, status="error", completed=None, total=None, error=str(error)
+        )
+        try:
+            await ws_registry.send_message(
+                ModelPullingUpdate(progress=failure, type=WsTypes.ModelPullingUpdate)
+            )
+        except Exception as send_error:
+            # A dead socket must not stop the remaining queued jobs from running.
+            print(f"Could not report failure of {model_name}: {send_error}")
 
     @staticmethod
     async def delete_model(model_name: str):

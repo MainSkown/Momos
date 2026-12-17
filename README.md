@@ -38,6 +38,8 @@ If you have an NVIDIA GPU available, uncomment the GPU reservation block for the
 
 Database credentials and the default Ollama connection are configured via a root `.env` file (gitignored). Copy `.env.example` to `.env` and adjust it before running `docker compose up`. You can switch the backend to a remote Ollama instance later from the Settings dialog's **AI** → **Connection** card, without editing `.env`.
 
+To use local model weights, put `.gguf` files in `./data/models` on the host. The folder is mounted read-only into the backend at `/data/models`, and you can import the files from the dashboard's AI settings.
+
 ### Development
 
 For local development, use the dev compose override instead. It adds hot-reloading for both the dashboard and the backend, and exposes the backend API and database ports directly:

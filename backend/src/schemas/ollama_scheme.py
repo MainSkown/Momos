@@ -36,6 +36,7 @@ class OllamaDownloadProgress(BaseModel):
     status: str # downloading / error
     completed: int | None 
     total: int | None
+    error: str | None = None
 
 
 class OllamaModelName(BaseModel):
@@ -73,3 +74,25 @@ class OllamaModelsList(BaseModel):
 def export_json_schema(output_path: Path = Path("models.schema.json")):
     schema = OllamaModelsList.model_json_schema()
     output_path.write_text(json.dumps(schema, indent=2))
+
+class LocalWeightsEntry(BaseModel):
+    filename: str
+    size_gb: float
+
+
+class LocalWeightsList(BaseModel):
+    directory: str
+    files: list[LocalWeightsEntry]
+
+
+class ImportModelRequest(BaseModel):
+    model_name: str
+    weights_file: str
+
+
+class ModelJobAccepted(BaseModel):
+    status: str
+    message: str
+    # Normalized name (e.g. "llama3" -> "llama3:latest"): the same name the
+    # websocket progress updates carry, so the dashboard can match them.
+    model_name: str

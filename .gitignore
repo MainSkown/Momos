@@ -2,3 +2,5 @@
 .claude
 docs/history
 .env
+data/models/*
+!data/models/.gitkeep

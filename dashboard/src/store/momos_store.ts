@@ -10,7 +10,9 @@ import {
   getOllamaDownloadQueueDetails,
   type OllamaDownloadProgress,
   downloadOllamaModel,
+  importOllamaModel,
   type ModelPullingUpdate,
+  type ModelJobAccepted,
   isProjectAgentRunning,
   type AgentRunStatus,
   type ProjectSettings,
@@ -42,6 +44,7 @@ import {
 } from "@/api";
 import type { tProject, tTarget } from "@/types";
 import { useWebSocketClient } from "@/websockets/websocket_client";
+import { toast } from "vue3-toastify";
 
 type tCmd = { line: string; type: "cmd" | "error" | "user" | "system"; user?: string };
 
@@ -767,33 +770,66 @@ export const useMomosStore = defineStore("momos", {
             queue_obj.download_start = Date.now();
           }
 
-          if (progress.completed && progress.total) {
-            queue_obj.last_progress = message.progress;
+          queue_obj.status = progress.status;
 
-            queue_obj.status = message.progress.status;
+          if (progress.completed && progress.total) {
+            queue_obj.last_progress = progress;
           }
+        }
+
+        if (message.progress.status === "error") {
+          this._removeFromQueue(model_name);
+          hook?.delete();
+          toast.error(
+            `Failed to download model "${model_name}": ${message.progress.error ?? ""}`,
+            { position: toast.POSITION.TOP_CENTER },
+          );
+          return;
         }
 
         // finished downloading
         if (message.progress.status === "success") {
-          this.download_queue = this.download_queue.filter(
-            (q) => q.model_name !== model_name,
-          );
+          this._removeFromQueue(model_name);
           hook?.delete();
         }
       });
     },
 
-    async downloadModel(model_name: string) {
-      const result = await downloadOllamaModel({
-        body: { model_name: model_name },
-      });
+    _removeFromQueue(model_name: string) {
+      this.download_queue = this.download_queue.filter(
+        (q) => q.model_name !== model_name,
+      );
+    },
 
-      if (result.error || result.response?.status !== 202) {
-        throw Error("Could not download model: " + model_name);
+    // Keyed on the name the server returns: it normalizes what was typed
+    // ("llama3" -> "llama3:latest") and websocket updates use the normalized one.
+    _queueAcceptedModelJob(
+      result: { data?: ModelJobAccepted; error?: unknown; response?: Response },
+      requested_name: string,
+    ) {
+      if (result.error || result.response?.status !== 202 || !result.data) {
+        const detail = (result.error as { detail?: unknown } | undefined)?.detail;
+        throw Error(
+          typeof detail === "string"
+            ? detail
+            : "Could not download model: " + requested_name,
+        );
       }
 
-      this._downloadModelHook(model_name);
+      this._downloadModelHook(result.data.model_name);
+      return result.data.model_name;
+    },
+
+    async downloadModel(model_name: string) {
+      const result = await downloadOllamaModel({ body: { model_name } });
+      return this._queueAcceptedModelJob(result, model_name);
+    },
+
+    async importModel(model_name: string, weights_file: string) {
+      const result = await importOllamaModel({
+        body: { model_name, weights_file },
+      });
+      return this._queueAcceptedModelJob(result, model_name);
     },
   },
 });

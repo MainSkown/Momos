@@ -39,6 +39,15 @@
           class="input-field border ai-settings-search-input"
           :placeholder="$t('models.search_placeholder')"
         />
+        <button
+          v-if="!props.selectable"
+          type="button"
+          class="button border ai-settings-add-model"
+          @click="showAddModel = true"
+        >
+          <span class="material-icons-outlined">add</span>
+          {{ $t("models.add_model") }}
+        </button>
       </div>
 
       <div class="scrollable-panel ai-settings-grid-wrapper" style="max-height: 75vh">
@@ -59,14 +68,18 @@
         </div>
       </div>
     </div>
+
+    <AddModelDialog v-if="!props.selectable" v-model:visible="showAddModel" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { aiModelsManager } from "../tools";
 import AIBox from "./AIBox.vue";
+import AddModelDialog from "./AddModelDialog.vue";
 import ConnectionSettings from "./ConnectionSettings.vue";
+import { useMomosStore } from "@/store/momos_store";
 import { type OllamaModelData } from "@/api/types.gen";
 import { useI18n } from "vue-i18n";
 
@@ -100,7 +113,9 @@ const emits = defineEmits<{
 
 const { t: $t } = useI18n();
 
+const store = useMomosStore();
 const searchQuery = ref("");
+const showAddModel = ref(false);
 const activeFilter = ref<FilterId>("all");
 
 // Merge by name, preferring the catalog (downloadable_models) entry's
@@ -245,6 +260,15 @@ async function refreshInstalledModels() {
   await aiModelsManager.refreshInstalledModels();
 }
 
+// A model outside the catalogue has no AIBox while it downloads, so AIBox's
+// own download-finished event never fires for it.
+watch(
+  () => store.download_queue.length,
+  (length, previousLength) => {
+    if (length < previousLength) void refreshInstalledModels();
+  },
+);
+
 onMounted(async () => {
   await aiModelsManager.initialize();
 });
@@ -308,6 +332,14 @@ onMounted(async () => {
 
 .ai-settings-search-input {
   flex: 1;
+  /* Without this the input keeps its intrinsic width and pushes the Add
+     model button out of the dialog on narrow windows. */
+  min-width: 0;
+}
+
+.ai-settings-add-model {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .ai-settings-empty {

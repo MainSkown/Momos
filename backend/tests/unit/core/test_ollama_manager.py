@@ -5,6 +5,7 @@ code runs unmodified against a scripted AsyncClient."""
 
 import asyncio
 import sys
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
@@ -263,6 +264,96 @@ async def test_pull_model_mid_stream_failure_still_yields_earlier_items_then_rai
 
     assert len(collected) == 2
     assert [c.completed for c in collected] == [1, 2]
+
+
+# --- OllamaManager.import_weights: async generator ------------------------
+
+
+@pytest.mark.asyncio
+async def test_import_weights_uploads_blob_then_creates_model_from_its_digest(
+    fake_ollama_client,
+):
+    weights_path = Path("/models/w.gguf")
+    fake_ollama_client.create_blob.return_value = "sha256:abc"
+    fake_ollama_client.create.return_value = _fake_progress_stream(
+        [
+            ollama.ProgressResponse(status="creating", completed=1, total=2),
+            ollama.ProgressResponse(status="success"),
+        ]
+    )
+
+    results = [
+        item
+        async for item in ollama_manager.import_weights("my-model:latest", weights_path)
+    ]
+
+    assert [(r.model, r.status, r.completed, r.total) for r in results] == [
+        ("my-model:latest", "uploading weights", None, None),
+        ("my-model:latest", "creating", 1, 2),
+        ("my-model:latest", "success", None, None),
+    ]
+    fake_ollama_client.create_blob.assert_awaited_once_with(weights_path)
+    fake_ollama_client.create.assert_awaited_once_with(
+        "my-model:latest", files={"w.gguf": "sha256:abc"}, stream=True
+    )
+
+
+@pytest.mark.asyncio
+async def test_import_weights_create_blob_failure_raises_after_upload_notice_without_creating(
+    fake_ollama_client,
+):
+    fake_ollama_client.create_blob.side_effect = ConnectionError("upload failed")
+
+    collected = []
+    with pytest.raises(RuntimeError, match="my-model:latest"):
+        async for item in ollama_manager.import_weights(
+            "my-model:latest", Path("/models/w.gguf")
+        ):
+            collected.append(item)
+
+    assert [c.status for c in collected] == ["uploading weights"]
+    fake_ollama_client.create.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_import_weights_mid_stream_failure_keeps_earlier_items_then_raises(
+    fake_ollama_client,
+):
+    async def failing_stream():
+        yield ollama.ProgressResponse(status="creating", completed=1, total=2)
+        raise ConnectionError("connection dropped")
+
+    fake_ollama_client.create_blob.return_value = "sha256:abc"
+    fake_ollama_client.create.return_value = failing_stream()
+
+    collected = []
+    with pytest.raises(RuntimeError, match="my-model:latest"):
+        async for item in ollama_manager.import_weights(
+            "my-model:latest", Path("/models/w.gguf")
+        ):
+            collected.append(item)
+
+    assert [(c.status, c.completed) for c in collected] == [
+        ("uploading weights", None),
+        ("creating", 1),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_import_weights_status_none_becomes_empty_string(fake_ollama_client):
+    fake_ollama_client.create_blob.return_value = "sha256:abc"
+    fake_ollama_client.create.return_value = _fake_progress_stream(
+        [ollama.ProgressResponse(status=None, completed=None, total=None)]
+    )
+
+    results = [
+        item
+        async for item in ollama_manager.import_weights(
+            "my-model:latest", Path("/models/w.gguf")
+        )
+    ]
+
+    assert results[-1].status == ""
 
 
 # --- OllamaManager.reconfigure: resolved-connection source of truth ------

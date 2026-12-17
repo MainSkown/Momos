@@ -71,3 +71,15 @@ class ConnectionSwitchBlockedException(Exception):
 class ExecutiveSummaryGenerationException(Exception):
     def __init__(self, message):
         super().__init__(message)
+
+class InvalidModelNameException(ValueError):
+    def __init__(self, message):
+        super().__init__(message)
+
+class InvalidWeightsFileException(ValueError):
+    def __init__(self, message):
+        super().__init__(message)
+
+class WeightsFileNotFoundException(Exception):
+    def __init__(self, message):
+        super().__init__(message)

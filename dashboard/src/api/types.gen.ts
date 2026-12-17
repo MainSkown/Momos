@@ -578,6 +578,20 @@ export type HttpValidationError = {
 };
 
 /**
+ * ImportModelRequest
+ */
+export type ImportModelRequest = {
+    /**
+     * Model Name
+     */
+    model_name: string;
+    /**
+     * Weights File
+     */
+    weights_file: string;
+};
+
+/**
  * InboundTraffic
  */
 export type InboundTraffic = SendCommandMessage | CreateConsoleSessionMessage | CloseConsoleSessionMessage | AgentInterruptResponseMessage;
@@ -666,6 +680,52 @@ export type KaliUser = {
      * Pending
      */
     pending?: boolean | null;
+};
+
+/**
+ * LocalWeightsEntry
+ */
+export type LocalWeightsEntry = {
+    /**
+     * Filename
+     */
+    filename: string;
+    /**
+     * Size Gb
+     */
+    size_gb: number;
+};
+
+/**
+ * LocalWeightsList
+ */
+export type LocalWeightsList = {
+    /**
+     * Directory
+     */
+    directory: string;
+    /**
+     * Files
+     */
+    files: Array<LocalWeightsEntry>;
+};
+
+/**
+ * ModelJobAccepted
+ */
+export type ModelJobAccepted = {
+    /**
+     * Status
+     */
+    status: string;
+    /**
+     * Message
+     */
+    message: string;
+    /**
+     * Model Name
+     */
+    model_name: string;
 };
 
 /**
@@ -768,6 +828,10 @@ export type OllamaDownloadProgress = {
      * Total
      */
     total: number | null;
+    /**
+     * Error
+     */
+    error?: string | null;
 };
 
 /**
@@ -2530,8 +2594,51 @@ export type DownloadOllamaModelResponses = {
     /**
      * Successful Response
      */
-    202: unknown;
+    202: ModelJobAccepted;
 };
+
+export type DownloadOllamaModelResponse = DownloadOllamaModelResponses[keyof DownloadOllamaModelResponses];
+
+export type ImportOllamaModelData = {
+    body: ImportModelRequest;
+    path?: never;
+    query?: never;
+    url: '/api/ollama/model/import';
+};
+
+export type ImportOllamaModelErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ImportOllamaModelError = ImportOllamaModelErrors[keyof ImportOllamaModelErrors];
+
+export type ImportOllamaModelResponses = {
+    /**
+     * Successful Response
+     */
+    202: ModelJobAccepted;
+};
+
+export type ImportOllamaModelResponse = ImportOllamaModelResponses[keyof ImportOllamaModelResponses];
+
+export type GetLocalWeightsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/ollama/local_weights';
+};
+
+export type GetLocalWeightsResponses = {
+    /**
+     * Successful Response
+     */
+    200: LocalWeightsList;
+};
+
+export type GetLocalWeightsResponse = GetLocalWeightsResponses[keyof GetLocalWeightsResponses];
 
 export type GetDownloadableModelsData = {
     body?: never;

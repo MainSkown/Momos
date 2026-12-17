@@ -7,9 +7,18 @@ ModelAlreadyDownloadedException (already-downloaded) now both map to
 import importlib
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
 from fastapi.testclient import TestClient
 
 from main import app
+from src.schemas import LocalWeightsEntry, LocalWeightsList
+from src.utils.exceptions import (
+    InvalidModelNameException,
+    InvalidWeightsFileException,
+    ModelAlreadyDownloadedException,
+    ModelAlreadyDownloadingException,
+    WeightsFileNotFoundException,
+)
 
 ollama_router = importlib.import_module("src.routers.ollama_router")
 
@@ -51,15 +60,29 @@ def test_get_models_list_error_returns_500(api_client, monkeypatch):
 
 
 def test_post_model_happy_path_returns_202(api_client, monkeypatch):
-    mock_download = AsyncMock(return_value=None)
+    mock_download = AsyncMock(return_value=MODEL_NAME)
     monkeypatch.setattr(ollama_router.OllamaService, "download_model", mock_download)
     response = api_client.post("/api/ollama/model", json={"model_name": MODEL_NAME})
     assert response.status_code == 202
     assert response.json() == {
         "status": "pending",
         "message": f"Download initiated for {MODEL_NAME}",
+        "model_name": MODEL_NAME,
     }
     mock_download.assert_called_once_with(MODEL_NAME)
+
+
+def test_post_model_echoes_normalized_name_not_the_typed_one(api_client, monkeypatch):
+    monkeypatch.setattr(
+        ollama_router.OllamaService, "download_model", AsyncMock(return_value="llama3:latest")
+    )
+    response = api_client.post("/api/ollama/model", json={"model_name": "llama3"})
+    assert response.status_code == 202
+    assert response.json() == {
+        "status": "pending",
+        "message": "Download initiated for llama3:latest",
+        "model_name": "llama3:latest",
+    }
 
 
 def test_post_model_already_queued_returns_409(api_client, monkeypatch):
@@ -152,3 +175,144 @@ def test_get_download_queue_details_shape(api_client, monkeypatch):
     response = api_client.get("/api/ollama/download_queue")
     assert response.status_code == 200
     assert response.json() == {"current": MODEL_NAME, "queue": ["other-model"]}
+
+
+def test_post_model_invalid_name_returns_422(api_client, monkeypatch):
+    monkeypatch.setattr(
+        ollama_router.OllamaService,
+        "download_model",
+        AsyncMock(side_effect=InvalidModelNameException("Model name ':bad' is invalid")),
+    )
+    response = api_client.post("/api/ollama/model", json={"model_name": ":bad"})
+    assert response.status_code == 422
+    assert "Model name ':bad' is invalid" in response.json()["detail"]
+
+
+def test_import_model_happy_path_returns_202(api_client, monkeypatch):
+    mock_import = AsyncMock(return_value=MODEL_NAME)
+    monkeypatch.setattr(ollama_router.OllamaService, "import_model", mock_import)
+    response = api_client.post(
+        "/api/ollama/model/import",
+        json={"model_name": MODEL_NAME, "weights_file": "my.gguf"},
+    )
+    assert response.status_code == 202
+    assert response.json() == {
+        "status": "pending",
+        "message": f"Import initiated for {MODEL_NAME}",
+        "model_name": MODEL_NAME,
+    }
+    mock_import.assert_called_once_with(MODEL_NAME, "my.gguf")
+
+
+def test_import_model_echoes_normalized_name_not_the_typed_one(api_client, monkeypatch):
+    monkeypatch.setattr(
+        ollama_router.OllamaService, "import_model", AsyncMock(return_value="mymodel:latest")
+    )
+    response = api_client.post(
+        "/api/ollama/model/import",
+        json={"model_name": "mymodel", "weights_file": "my.gguf"},
+    )
+    assert response.status_code == 202
+    assert response.json() == {
+        "status": "pending",
+        "message": "Import initiated for mymodel:latest",
+        "model_name": "mymodel:latest",
+    }
+
+
+@pytest.mark.parametrize(
+    ("error", "status_code", "detail_fragment"),
+    [
+        pytest.param(
+            InvalidModelNameException("Model name ':bad' is invalid"),
+            422,
+            "Model name ':bad' is invalid",
+            id="invalid-model-name-422",
+        ),
+        pytest.param(
+            InvalidWeightsFileException("Weights filename must end with .gguf"),
+            400,
+            "Weights filename must end with .gguf",
+            id="invalid-weights-file-400",
+        ),
+        pytest.param(
+            WeightsFileNotFoundException("Weights file not found: my.gguf"),
+            404,
+            "Weights file not found: my.gguf",
+            id="weights-file-missing-404",
+        ),
+        pytest.param(
+            ModelAlreadyDownloadingException("Model 'x' is already downloading or queued.", MODEL_NAME),
+            409,
+            "already downloading or queued",
+            id="already-queued-409",
+        ),
+        pytest.param(
+            ModelAlreadyDownloadedException("Model x already downloaded", MODEL_NAME),
+            409,
+            "already downloaded",
+            id="already-downloaded-409",
+        ),
+    ],
+)
+def test_import_model_domain_errors_map_to_status(
+    api_client, monkeypatch, error, status_code, detail_fragment
+):
+    monkeypatch.setattr(
+        ollama_router.OllamaService, "import_model", AsyncMock(side_effect=error)
+    )
+    response = api_client.post(
+        "/api/ollama/model/import",
+        json={"model_name": MODEL_NAME, "weights_file": "my.gguf"},
+    )
+    assert response.status_code == status_code
+    assert detail_fragment in response.json()["detail"]
+
+
+def test_import_model_unexpected_error_returns_generic_500(api_client, monkeypatch):
+    monkeypatch.setattr(
+        ollama_router.OllamaService,
+        "import_model",
+        AsyncMock(side_effect=RuntimeError("secret internal failure")),
+    )
+    response = api_client.post(
+        "/api/ollama/model/import",
+        json={"model_name": MODEL_NAME, "weights_file": "my.gguf"},
+    )
+    assert response.status_code == 500
+    assert "secret internal failure" not in response.json()["detail"]
+
+
+def test_import_model_body_without_weights_file_returns_422(api_client, monkeypatch):
+    mock_import = AsyncMock(return_value=None)
+    monkeypatch.setattr(ollama_router.OllamaService, "import_model", mock_import)
+    response = api_client.post("/api/ollama/model/import", json={"model_name": MODEL_NAME})
+    assert response.status_code == 422
+    mock_import.assert_not_called()
+
+
+def test_get_local_weights_happy_path(api_client, monkeypatch):
+    listing = LocalWeightsList(
+        directory="/data/models",
+        files=[LocalWeightsEntry(filename="my.gguf", size_gb=1.5)],
+    )
+    monkeypatch.setattr(
+        ollama_router.OllamaService, "get_local_weights", MagicMock(return_value=listing)
+    )
+    response = api_client.get("/api/ollama/local_weights")
+    assert response.status_code == 200
+    assert response.json() == {
+        "directory": "/data/models",
+        "files": [{"filename": "my.gguf", "size_gb": 1.5}],
+    }
+
+
+def test_get_local_weights_unexpected_error_returns_500(api_client, monkeypatch):
+    monkeypatch.setattr(
+        ollama_router.OllamaService,
+        "get_local_weights",
+        MagicMock(side_effect=RuntimeError("disk on fire")),
+    )
+    response = api_client.get("/api/ollama/local_weights")
+    assert response.status_code == 500
+    assert "disk on fire" not in response.json()["detail"]

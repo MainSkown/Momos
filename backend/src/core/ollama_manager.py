@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import AsyncGenerator, Optional
 from src.schemas import OllamaDownloadProgress
 from ollama import AsyncClient
@@ -73,6 +74,33 @@ class OllamaManager:
         except Exception as e:
             raise RuntimeError(
                 f"Could not pull requested model: {model_name}, {str(e)}"
+            )
+
+    async def import_weights(
+        self, model_name: str, weights_path: Path
+    ) -> AsyncGenerator[OllamaDownloadProgress, None]:
+        try:
+            # create_blob hashes and uploads the whole file in a single await with no
+            # progress, so emit a status first or the UI has nothing to show meanwhile.
+            yield OllamaDownloadProgress(
+                model=model_name, status="uploading weights", completed=None, total=None
+            )
+            digest = await self.client.create_blob(weights_path)
+            stream = await self.client.create(
+                model_name, files={weights_path.name: digest}, stream=True
+            )
+
+            async for progress in stream:
+                yield OllamaDownloadProgress(
+                    model=model_name,
+                    status=progress.status or "",
+                    completed=progress.completed,
+                    total=progress.total,
+                )
+
+        except Exception as e:
+            raise RuntimeError(
+                f"Could not import weights as model: {model_name}, {str(e)}"
             )
 
     async def delete_model(self, model_name: str):

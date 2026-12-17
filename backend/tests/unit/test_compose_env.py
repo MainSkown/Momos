@@ -55,6 +55,19 @@ def test_backend_receives_env_file_values(tmp_path):
     assert backend_env["OLLAMA_PORT"] == "9999"
 
 
+def test_backend_mounts_local_models_read_only(tmp_path):
+    env_file = tmp_path / "env"
+    env_file.write_text("".join(f"{k}={v}\n" for k, v in ENV.items()))
+
+    volumes = _render(env_file)["services"]["momos-backend"]["volumes"]
+    models_mounts = [v for v in volumes if v["target"] == "/data/models"]
+
+    assert len(models_mounts) == 1
+    mount = models_mounts[0]
+    assert mount["source"].endswith("data/models")
+    assert mount["read_only"] is True
+
+
 def test_missing_credentials_fail_loudly(tmp_path):
     env_file = tmp_path / "env"
     env_file.write_text("")

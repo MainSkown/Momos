@@ -57,6 +57,12 @@ const AIBoxStub = {
   ></div>`,
 };
 
+const AddModelDialogStub = {
+  name: "AddModelDialogStub",
+  props: ["visible"],
+  template: `<div class="add-model-dialog-stub" :data-visible="visible"></div>`,
+};
+
 function makeModel(overrides: Partial<OllamaModelData> = {}): OllamaModelData {
   return {
     family: "llama",
@@ -95,7 +101,7 @@ function mountComponent(
     global: {
       plugins: [pinia],
       mocks: { $t: fakeT },
-      stubs: { AIBox: AIBoxStub, ConnectionSettings: true },
+      stubs: { AIBox: AIBoxStub, ConnectionSettings: true, AddModelDialog: AddModelDialogStub },
     },
   });
 
@@ -368,5 +374,44 @@ describe("AISettings quantization-variant grouping", () => {
     const cards = wrapper.findAll(".ai-box-stub");
     expect(cards).toHaveLength(1);
     expect(cards[0]!.attributes("data-variant-count")).toBe("1");
+  });
+});
+
+describe("AISettings add model", () => {
+  it("shows the Add model button beside the search when not selectable and opens the dialog on click", async () => {
+    const { wrapper } = mountComponent();
+    await flushPromises();
+
+    expect(wrapper.find(".add-model-dialog-stub").attributes("data-visible")).toBe("false");
+
+    await wrapper.find(".ai-settings-add-model").trigger("click");
+
+    expect(wrapper.find(".add-model-dialog-stub").attributes("data-visible")).toBe("true");
+  });
+
+  it("hides the Add model button and dialog when selectable (ModelPickerDialog usage)", async () => {
+    const { wrapper } = mountComponent(makeConnection(), { selectable: true });
+    await flushPromises();
+
+    expect(wrapper.find(".ai-settings-add-model").exists()).toBe(false);
+    expect(wrapper.find(".add-model-dialog-stub").exists()).toBe(false);
+  });
+
+  // An uncatalogued model has no AIBox while it downloads, so AIBox's own
+  // download-finished event can never fire for it.
+  it("refreshes installed models when a queued download leaves the queue", async () => {
+    const { wrapper, store } = mountComponent();
+    await flushPromises();
+    store.download_queue = [
+      { model_name: "custom:1b", last_progress: null, download_start: 0, last_update_time: null, status: "queued" },
+    ];
+    await flushPromises();
+    vi.mocked(aiModelsManager.refreshInstalledModels).mockClear();
+
+    store.download_queue = [];
+    await flushPromises();
+
+    expect(aiModelsManager.refreshInstalledModels).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
   });
 });

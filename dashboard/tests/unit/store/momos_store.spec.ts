@@ -11,6 +11,7 @@ vi.mock("@/api", () => ({
   updateTarget: vi.fn(),
   getOllamaDownloadQueueDetails: vi.fn(),
   downloadOllamaModel: vi.fn(),
+  importOllamaModel: vi.fn(),
   isProjectAgentRunning: vi.fn(),
   getTargetAttackVectors: vi.fn(),
   getTargetFootholds: vi.fn(),
@@ -27,6 +28,10 @@ vi.mock("@/api", () => ({
   discoverProjectHosts: vi.fn(),
 }));
 
+vi.mock("vue3-toastify", () => ({
+  toast: { error: vi.fn(), POSITION: { TOP_CENTER: "top-center" } },
+}));
+
 vi.mock("@/websockets/websocket_client", () => {
   const add_hook = vi.fn(() => ({ delete: vi.fn() }));
   return {
@@ -38,6 +43,7 @@ import {
   deleteProject,
   deleteTarget,
   discoverProjectHosts,
+  downloadOllamaModel,
   getAcknowledgmentStatus,
   getFootholdAttackVectors,
   getOllamaDownloadQueueDetails,
@@ -45,6 +51,7 @@ import {
   getProjectScope,
   getTargetFootholds,
   getUserSettings,
+  importOllamaModel,
   postProject,
   postTarget,
   submitAuthorizationAcknowledgment,
@@ -55,6 +62,7 @@ import {
   type ResponseTarget,
   type UserSettings,
 } from "@/api";
+import { toast } from "vue3-toastify";
 import { useWebSocketClient } from "@/websockets/websocket_client";
 import { useMomosStore } from "@/store/momos_store";
 
@@ -542,5 +550,199 @@ describe("discoverHosts", () => {
     const store = useMomosStore();
 
     await expect(store.discoverHosts("proj-1")).rejects.toThrow();
+  });
+});
+
+describe("downloadModel / importModel", () => {
+  type tProgress = {
+    model: string;
+    status: string;
+    completed: number | null;
+    total: number | null;
+    error?: string | null;
+  };
+
+  function accepted(model_name: string) {
+    return {
+      data: { status: "accepted", message: "queued", model_name },
+      response: { status: 202 },
+    } as never;
+  }
+
+  function rejected(detail: unknown, status = 404) {
+    return { error: { detail }, response: { status } } as never;
+  }
+
+  function progress(overrides: Partial<tProgress> = {}) {
+    return {
+      model: "llama3:latest",
+      status: "pulling",
+      completed: null,
+      total: null,
+      ...overrides,
+    };
+  }
+
+  function registeredHook(index = 0) {
+    const add_hook = vi.mocked(useWebSocketClient().add_hook) as unknown as {
+      mock: {
+        calls: [string, (message: unknown) => void][];
+        results: { value: { delete: ReturnType<typeof vi.fn> } }[];
+      };
+    };
+    return {
+      send: (p: tProgress) =>
+        add_hook.mock.calls[index]![1]({ type: "ModelPullingUpdate", progress: p }),
+      deleted: add_hook.mock.results[index]!.value.delete,
+    };
+  }
+
+  describe("downloadModel", () => {
+    it("keys the queue entry on the normalized name the server returns, not the typed one", async () => {
+      vi.mocked(downloadOllamaModel).mockResolvedValue(accepted("llama3:latest"));
+      const store = useMomosStore();
+
+      const returned = await store.downloadModel("llama3");
+
+      expect(returned).toBe("llama3:latest");
+      expect(store.download_queue.map((q) => q.model_name)).toEqual(["llama3:latest"]);
+    });
+
+    it("applies progress for the normalized name and ignores the typed name", async () => {
+      vi.mocked(downloadOllamaModel).mockResolvedValue(accepted("llama3:latest"));
+      const store = useMomosStore();
+      await store.downloadModel("llama3");
+      const hook = registeredHook();
+
+      hook.send(progress({ model: "llama3", completed: 5, total: 10 }));
+      expect(store.download_queue[0]?.last_progress).toBeNull();
+
+      hook.send(progress({ completed: 5, total: 10 }));
+      expect(store.download_queue[0]?.last_progress?.completed).toBe(5);
+    });
+
+    it("throws the server detail when the request is rejected", async () => {
+      vi.mocked(downloadOllamaModel).mockResolvedValue(rejected("Model name is invalid", 400));
+      const store = useMomosStore();
+
+      await expect(store.downloadModel("bad")).rejects.toThrow("Model name is invalid");
+      expect(store.download_queue).toHaveLength(0);
+    });
+
+    it("falls back to the generic message when detail is a validation-error array", async () => {
+      vi.mocked(downloadOllamaModel).mockResolvedValue(
+        rejected([{ loc: ["body"], msg: "bad", type: "x" }], 422),
+      );
+      const store = useMomosStore();
+
+      await expect(store.downloadModel("bad")).rejects.toThrow("Could not download model: bad");
+    });
+
+    it("falls back to the generic message when the response is not 202 and has no error body", async () => {
+      vi.mocked(downloadOllamaModel).mockResolvedValue({
+        response: { status: 200 },
+      } as never);
+      const store = useMomosStore();
+
+      await expect(store.downloadModel("m")).rejects.toThrow("Could not download model: m");
+    });
+  });
+
+  describe("importModel", () => {
+    it("posts model_name and weights_file and queues the name the server returns", async () => {
+      vi.mocked(importOllamaModel).mockResolvedValue(accepted("mine:latest"));
+      const store = useMomosStore();
+
+      const returned = await store.importModel("mine", "weights.gguf");
+
+      expect(importOllamaModel).toHaveBeenCalledWith({
+        body: { model_name: "mine", weights_file: "weights.gguf" },
+      });
+      expect(returned).toBe("mine:latest");
+      expect(store.download_queue.map((q) => q.model_name)).toEqual(["mine:latest"]);
+    });
+
+    it("throws the server detail and leaves the queue empty when rejected", async () => {
+      vi.mocked(importOllamaModel).mockResolvedValue(rejected("Weights file not found"));
+      const store = useMomosStore();
+
+      await expect(store.importModel("mine", "missing.gguf")).rejects.toThrow(
+        "Weights file not found",
+      );
+      expect(store.download_queue).toHaveLength(0);
+      expect(useWebSocketClient().add_hook).not.toHaveBeenCalled();
+    });
+
+    it("falls back to the generic message when detail is a validation-error array", async () => {
+      vi.mocked(importOllamaModel).mockResolvedValue(
+        rejected([{ loc: ["body"], msg: "bad", type: "x" }], 422),
+      );
+      const store = useMomosStore();
+
+      await expect(store.importModel("mine", "w.gguf")).rejects.toThrow(
+        "Could not download model: mine",
+      );
+    });
+  });
+
+  describe("websocket updates", () => {
+    async function queuedStore() {
+      vi.mocked(importOllamaModel).mockResolvedValue(accepted("llama3:latest"));
+      const store = useMomosStore();
+      await store.importModel("llama3", "w.gguf");
+      return { store, hook: registeredHook() };
+    }
+
+    it("shows the status of updates without completed/total while last_progress stays null", async () => {
+      const { store, hook } = await queuedStore();
+
+      hook.send(progress({ status: "uploading weights" }));
+
+      expect(store.download_queue[0]?.status).toBe("uploading weights");
+      expect(store.download_queue[0]?.last_progress).toBeNull();
+    });
+
+    it("keeps last_progress and status when completed and total are present", async () => {
+      const { store, hook } = await queuedStore();
+
+      hook.send(progress({ status: "pulling abc", completed: 1, total: 4 }));
+
+      expect(store.download_queue[0]?.status).toBe("pulling abc");
+      expect(store.download_queue[0]?.last_progress?.total).toBe(4);
+    });
+
+    it("removes the entry and the hook on success", async () => {
+      const { store, hook } = await queuedStore();
+
+      hook.send(progress({ status: "success" }));
+
+      expect(store.download_queue).toHaveLength(0);
+      expect(hook.deleted).toHaveBeenCalledTimes(1);
+      expect(toast.error).not.toHaveBeenCalled();
+    });
+
+    it("removes the entry and the hook on error and toasts the model name and server message", async () => {
+      const { store, hook } = await queuedStore();
+
+      hook.send(progress({ status: "error", error: "disk full" }));
+
+      expect(store.download_queue).toHaveLength(0);
+      expect(hook.deleted).toHaveBeenCalledTimes(1);
+      expect(toast.error).toHaveBeenCalledTimes(1);
+      const [text] = vi.mocked(toast.error).mock.calls[0]!;
+      expect(text).toContain("llama3:latest");
+      expect(text).toContain("disk full");
+    });
+
+    it("ignores messages for another model", async () => {
+      const { store, hook } = await queuedStore();
+
+      hook.send(progress({ model: "other:latest", status: "error", error: "boom" }));
+
+      expect(store.download_queue).toHaveLength(1);
+      expect(store.download_queue[0]?.status).toBe("queued");
+      expect(hook.deleted).not.toHaveBeenCalled();
+      expect(toast.error).not.toHaveBeenCalled();
+    });
   });
 });
