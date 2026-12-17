@@ -51,8 +51,12 @@ const target = ref<string>();
 .field {
   flex: 1;
   margin: 5px;
-  min-height: 0; 
-  
+  min-height: 0;
+  /* Without this a panel can't shrink below its content's min-width (the
+     Attack Vectors board's 5 columns), which shifts the row's 50/50 split
+     out of line with the row below. */
+  min-width: 0;
+
   display: flex;
   flex-direction: column;
 }
