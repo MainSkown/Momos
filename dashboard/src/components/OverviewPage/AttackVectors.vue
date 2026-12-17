@@ -22,24 +22,14 @@
             <span class="column-count">{{ vectorsFor(column.status).length }}</span>
           </div>
 
-          <div
+          <VectorCard
             v-for="vector in vectorsFor(column.status)"
             :key="vector.id"
-            class="border vector-card"
-            :class="[
-              column.status === 'tested_vulnerable' ? 'severity-critical' : '',
-              isDataDriven ? 'vector-card-clickable' : '',
-            ]"
+            :vector="vector"
+            :critical="column.status === 'tested_vulnerable'"
+            :clickable="isDataDriven"
             @click="onVectorClick(vector)"
-          >
-            <span
-              v-if="vector.linked_vulnerability_id"
-              class="material-icons-outlined vector-reported-icon"
-              :title="$t('attack_vectors.reported')"
-              >task_alt</span
-            >
-            <span class="vector-description">{{ vector.description }}</span>
-          </div>
+          />
 
           <span v-if="vectorsFor(column.status).length === 0" class="text-gray no-vectors-in-column"
             >—</span
@@ -54,6 +44,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { useMomosStore } from "@/store/momos_store";
 import type { AttackVectorStatus, ResponseAttackVector } from "@/api/types.gen";
+import VectorCard from "@/components/OverviewPage/VectorCard.vue";
 
 const props = defineProps<{
   // When provided, the board is purely data-driven and skips the store/
@@ -184,32 +175,6 @@ watch(
 
 .column-count {
   flex-shrink: 0;
-}
-
-.vector-card {
-  display: flex;
-  align-items: flex-start;
-  gap: 4px;
-  padding: 6px;
-  font-size: 0.8rem;
-}
-
-.vector-card-clickable {
-  cursor: pointer;
-}
-
-.vector-card-clickable:hover {
-  background: var(--hover-bg);
-}
-
-.vector-reported-icon {
-  font-size: 1rem;
-  line-height: 1.2;
-  flex-shrink: 0;
-}
-
-.vector-description {
-  overflow-wrap: break-word;
 }
 
 .no-vectors-in-column {

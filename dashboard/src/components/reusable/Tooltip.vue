@@ -1,13 +1,15 @@
 <template>
-  <span ref="triggerRef" class="tooltip" @mouseenter="showTooltip" @mouseleave="hideTooltip" @mousemove="updateTooltipPosition">
-    <span class="tooltip-trigger">
+  <span ref="triggerRef" class="tooltip" :class="{ 'tooltip--block': block }" @mouseenter="showTooltip" @mouseleave="hideTooltip" @mousemove="updateTooltipPosition">
+    <span class="tooltip-trigger" :class="{ 'tooltip-trigger--block': block }">
       <slot />
     </span>
 
     <Teleport to="body">
       <Transition name="tooltip-fade">
-        <div v-if="visible" class="tooltip-text" :style="tooltipStyle">
-          {{ message }}
+        <div v-if="visible" ref="boxRef" class="tooltip-text" :class="boxClasses" :style="tooltipStyle">
+          <div class="tooltip-body">
+            <slot name="content">{{ message }}</slot>
+          </div>
         </div>
       </Transition>
     </Teleport>
@@ -15,22 +17,31 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, nextTick, ref, type CSSProperties } from "vue";
 
 const props = withDefaults(
   defineProps<{
-    message: string;
+    message?: string;
     offset?: number;
     maxWidth?: string;
+    align?: "center" | "start";
+    block?: boolean;
   }>(),
   {
     offset: 10,
     maxWidth: "280px",
+    align: "center",
+    block: false,
   },
 );
 
 const triggerRef = ref<HTMLElement | null>(null);
+const boxRef = ref<HTMLElement | null>(null);
 const visible = ref(false);
+// The box's height is only known once it is in the DOM, so it stays
+// invisible until the first measurement has chosen its placement.
+const measured = ref(false);
+const placement = ref<"above" | "below" | "overlay">("above");
 const position = ref({ x: 0, y: 0 });
 // How far the box's own center had to shift from the trigger's center to
 // stay on-screen (see updateTooltipPosition) - applied to the arrow so it
@@ -44,17 +55,48 @@ const arrowOffset = ref(0);
 // never reads as the box itself touching the edge.
 const VIEWPORT_MARGIN = 24;
 
+// The CSS nudges an above/below box this far further from the trigger than
+// `offset` (see --tooltip-shift), so the fit checks must reserve it too.
+const PLACEMENT_SHIFT = 10;
+
 function parsePixels(value: string): number {
   const parsed = parseFloat(value);
   return Number.isNaN(parsed) ? 280 : parsed;
 }
 
-const tooltipStyle = computed(() => ({
+const boxClasses = computed(() => ({
+  "tooltip-text--start": props.align === "start",
+  "tooltip-text--below": placement.value === "below",
+  "tooltip-text--overlay": placement.value === "overlay",
+}));
+
+const tooltipStyle = computed<CSSProperties>(() => ({
   left: `${position.value.x}px`,
   top: `${position.value.y}px`,
+  "--tooltip-shift": `${PLACEMENT_SHIFT}px`,
+  ...(measured.value ? {} : { visibility: "hidden" }),
+  "--tooltip-max-height": `calc(100vh - ${2 * VIEWPORT_MARGIN}px)`,
   maxWidth: `min(${props.maxWidth}, calc(100vw - ${2 * VIEWPORT_MARGIN}px))`,
   "--tooltip-arrow-offset": `${arrowOffset.value}px`,
 }));
+
+function positionVertically(trigger: DOMRect, boxHeight: number) {
+  const gap = props.offset + PLACEMENT_SHIFT;
+  const spaceAbove = trigger.top - gap - VIEWPORT_MARGIN;
+  const spaceBelow = window.innerHeight - trigger.bottom - gap - VIEWPORT_MARGIN;
+
+  if (boxHeight <= spaceAbove) {
+    placement.value = "above";
+    position.value.y = trigger.top - props.offset;
+  } else if (boxHeight <= spaceBelow) {
+    placement.value = "below";
+    position.value.y = trigger.bottom + props.offset;
+  } else {
+    placement.value = "overlay";
+    const lowestTop = window.innerHeight - boxHeight - VIEWPORT_MARGIN;
+    position.value.y = Math.min(Math.max(trigger.top, VIEWPORT_MARGIN), lowestTop);
+  }
+}
 
 const updateTooltipPosition = () => {
   const trigger = triggerRef.value;
@@ -78,7 +120,8 @@ const updateTooltipPosition = () => {
   const clampedX = Math.min(Math.max(desiredX, minX), maxX);
 
   position.value.x = clampedX;
-  position.value.y = rect.top - props.offset;
+
+  positionVertically(rect, boxRef.value?.getBoundingClientRect().height ?? 0);
 
   const maxArrowOffset = Math.max(0, halfWidth - 12);
   arrowOffset.value = Math.min(
@@ -87,13 +130,18 @@ const updateTooltipPosition = () => {
   );
 };
 
-const showTooltip = () => {
+const showTooltip = async () => {
   visible.value = true;
   updateTooltipPosition();
+  await nextTick();
+  if (!visible.value) return;
+  updateTooltipPosition();
+  measured.value = true;
 };
 
 const hideTooltip = () => {
   visible.value = false;
+  measured.value = false;
 };
 </script>
 
@@ -103,8 +151,18 @@ const hideTooltip = () => {
   display: inline-flex;
 }
 
+.tooltip--block {
+  display: flex;
+  width: 100%;
+}
+
 .tooltip-trigger {
   display: inline-flex;
+}
+
+.tooltip-trigger--block {
+  display: flex;
+  width: 100%;
 }
 
 .tooltip-text {
@@ -134,8 +192,32 @@ const hideTooltip = () => {
   text-align: center;
   visibility: visible;
   opacity: 1;
-  transform: translate(-50%, -100%) translateY(-10px);
+  transform: translate(-50%, -100%) translateY(calc(-1 * var(--tooltip-shift)));
   transition: opacity var(--transition-fast), transform var(--transition-fast), visibility var(--transition-fast);
+}
+
+.tooltip-text--start {
+  text-align: left;
+  white-space: pre-wrap;
+}
+
+/* The cap lives on an inner wrapper because `overflow: hidden` on the box
+   itself would clip its arrow, which is drawn outside the box. */
+.tooltip-body {
+  max-height: calc(var(--tooltip-max-height) - 2 * var(--spacing-sm) - 2px);
+  overflow: hidden;
+}
+
+.tooltip-text--below {
+  transform: translate(-50%, 0) translateY(var(--tooltip-shift));
+}
+
+.tooltip-text--overlay {
+  transform: translate(-50%, 0);
+}
+
+.tooltip-text--overlay::after {
+  display: none;
 }
 
 .tooltip-text::after {
@@ -152,9 +234,25 @@ const hideTooltip = () => {
   border-color: var(--border-primary) transparent transparent transparent;
 }
 
+.tooltip-text--below::after {
+  top: auto;
+  bottom: 100%;
+  border-color: transparent transparent var(--border-primary) transparent;
+}
+
 .tooltip-fade-enter-active,
 .tooltip-fade-leave-active {
   transition: opacity var(--transition-fast), transform var(--transition-fast);
+}
+
+.tooltip-text--overlay.tooltip-fade-enter-from,
+.tooltip-text--overlay.tooltip-fade-leave-to {
+  transform: translate(-50%, 0);
+}
+
+.tooltip-text--below.tooltip-fade-enter-from,
+.tooltip-text--below.tooltip-fade-leave-to {
+  transform: translate(-50%, 0) translateY(5px);
 }
 
 .tooltip-fade-enter-from,

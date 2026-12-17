@@ -1246,6 +1246,14 @@ export type ReceiveCommandOutputMessage = {
  */
 export type ResponseAttackVector = {
     /**
+     * Name
+     */
+    name: string;
+    /**
+     * Port
+     */
+    port?: number | null;
+    /**
      * Description
      */
     description: string;
@@ -1358,6 +1366,14 @@ export type ResponseFoothold = {
  * FootholdAttackVector
  */
 export type ResponseFootholdAttackVector = {
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Port
+     */
+    port?: number | null;
     /**
      * Description
      */

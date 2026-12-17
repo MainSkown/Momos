@@ -355,6 +355,8 @@ export const en = {
     attack_vectors: {
         no_running_target: "No target is currently running",
         reported: "Reported as a vulnerability",
+        tooltip_port: "Port",
+        tooltip_description: "Description",
         status_pending: "Pending",
         status_testing: "Testing",
         status_tested_vulnerable: "Vulnerable",

@@ -46,6 +46,8 @@ function makeVector(
   overrides: Partial<ResponseFootholdAttackVector> = {},
 ): ResponseFootholdAttackVector {
   return {
+    name: "Default credentials",
+    port: 22,
     description: "Try default creds",
     status: "pending",
     discovered_by_run_id: null,
@@ -115,7 +117,7 @@ describe("Footholds", () => {
 
   it("expands a foothold card to show its attack vector sub-list, fetched lazily", async () => {
     const footholds = [makeFoothold({ id: "f1" })];
-    const vectors = [makeVector({ id: "v1", foothold_id: "f1", description: "Sub vector desc" })];
+    const vectors = [makeVector({ id: "v1", foothold_id: "f1", name: "Sub vector name" })];
     vi.mocked(getFootholdAttackVectors).mockResolvedValue({
       data: vectors,
       error: undefined,
@@ -123,13 +125,13 @@ describe("Footholds", () => {
 
     const wrapper = mount(Footholds, { props: { footholds } });
 
-    expect(wrapper.text()).not.toContain("Sub vector desc");
+    expect(wrapper.text()).not.toContain("Sub vector name");
 
     await wrapper.find(".foothold-header").trigger("click");
     await flushPromises();
 
     expect(getFootholdAttackVectors).toHaveBeenCalledTimes(1);
-    expect(wrapper.text()).toContain("Sub vector desc");
+    expect(wrapper.text()).toContain("Sub vector name");
   });
 
   it("does not refetch the sub-list on collapse + re-expand", async () => {
