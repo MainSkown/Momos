@@ -12,7 +12,12 @@ from typing import Callable, List, Optional
 from langchain_core.tools import tool
 from src.core import db_manager
 from src.core.agent import agent_tools, run_registry
-from src.schemas.attack_vector_scheme import AttackVector
+from src.core.agent.agent_tools.roles.vector_proposals import (
+    dedup_batch,
+    format_proposal_result,
+    vector_label,
+)
+from src.schemas.attack_vector_scheme import AttackVector, VectorProposal
 
 PROPOSE_ATTACK_VECTOR_TOOL_NAME = "propose_attack_vector"
 FINISH_SCOUTING_TOOL_NAME = "finish_scouting"
@@ -69,10 +74,10 @@ def create_propose_attack_vector_tool(
     target_id: str,
     agent_run_id: str,
     has_tested: Callable[[], bool],
-    register_proposed: Optional[Callable[[str], bool]] = None,
+    register_proposed: Optional[Callable[[VectorProposal], bool]] = None,
 ):
     """Builds propose_attack_vector, scouting's only terminal action.
-    Takes a batch of descriptions in one call - each local-model tool-call
+    Takes a batch of vectors in one call - each local-model tool-call
     round trip is slow, and scouting routinely has a dozen-plus services to
     propose vectors for off of one scan, so one call per vector would
     multiply that cost for no benefit. Gated on has_tested() - a simple,
@@ -81,29 +86,37 @@ def create_propose_attack_vector_tool(
     clear_tested cycle) so the agent can't fabricate vectors out of thin
     air before ever actually scanning anything.
 
-    `register_proposed`, when given, is the actual dedup check+update:
-    called once per cleaned description, returning False for one already
-    known (skipped - never saved, never broadcast) or True for a genuinely
-    new one (which the caller is now expected to remember, same call,
-    before returning). Optional/defaulted so a caller that doesn't care
-    about dedup (e.g. a direct unit test of this tool alone) still works -
-    ScoutingAgent is the one real caller that wires in its own
-    _register_proposed_vector, which is what keeps the "already proposed -
-    don't repeat" buffer it renders every turn from going stale."""
+    `register_proposed`, when given, is the cross-call dedup check+update:
+    called once per proposal not already repeated earlier in the same
+    batch, returning True for a genuinely new one (which the caller is now
+    expected to remember, same call, before returning) or False for one
+    already known (skipped - never saved, never broadcast). Optional so a
+    caller that doesn't care about cross-call dedup (e.g. a direct unit
+    test of this tool alone) still works - ScoutingAgent is the one real
+    caller that wires in its own _register_proposed_vector, which is what
+    keeps the "already proposed - don't repeat" buffer it renders every
+    turn from going stale."""
 
     @tool(PROPOSE_ATTACK_VECTOR_TOOL_NAME)
-    async def propose_attack_vector(descriptions: List[str]) -> str:
+    async def propose_attack_vector(vectors: List[VectorProposal]) -> str:
         """Records one or more concrete, specific candidate attack vectors
-        for this target - name the service/version and what about it is
-        worth testing (e.g. "vsftpd 2.3.4 on port 21 - check for the known
-        backdoor, EDB-ID 49757"), not a vague "check this port" note. Call
-        this once with every vector you've identified so far, after you've
-        actually enumerated the services they're about - batch them rather
-        than calling this tool once per vector.
+        for this target. Call this once with every vector you've identified
+        so far, after you've actually enumerated the services they're
+        about - batch them rather than calling this tool once per vector.
+        If any one vector is invalid the whole call is rejected, so fix it
+        and send the batch again.
 
-        Args:
-            descriptions: One or more specific, actionable candidates.
-        """
+        Each vector has three fields. `name` is a short label naming the
+        service/version and the weakness (e.g. "vsftpd 2.3.4 backdoor"),
+        not a vague "check this port". `port` is the port it concerns;
+        omit it when the vector is not tied to one port. `description` is
+        what the agent that tests this vector will read instead of
+        enumerating again, so it must carry what you actually observed -
+        the command you ran and its key output lines (trimmed), plus any
+        version/banner evidence - and exactly what to test next (e.g. "nmap
+        -sV -p21: 21/tcp open ftp vsftpd 2.3.4. Test the smiley-face
+        backdoor, EDB-ID 49757"). Do not leave out the evidence or the next
+        step."""
         if not has_tested():
             return (
                 "You haven't actually run anything against the target yet "
@@ -113,42 +126,32 @@ def create_propose_attack_vector_tool(
                 "vector."
             )
 
-        cleaned = [d.strip() for d in descriptions if d.strip()]
-        if not cleaned:
-            return "descriptions cannot be empty."
+        if not vectors:
+            return "vectors cannot be empty."
 
-        new_descriptions = []
-        duplicate_descriptions = []
-        for description in cleaned:
-            if register_proposed is not None and not register_proposed(description):
-                duplicate_descriptions.append(description)
-            else:
-                new_descriptions.append(description)
+        def is_known(proposal: VectorProposal) -> bool:
+            return register_proposed is not None and not register_proposed(proposal)
+
+        new_proposals, duplicates = dedup_batch(vectors, is_known)
 
         loop = asyncio.get_running_loop()
-        saved = []
-        for description in new_descriptions:
+        for proposal in new_proposals:
             vector = AttackVector(
-                description=description,
+                name=proposal.name,
+                port=proposal.port,
+                description=proposal.description,
                 project_id=project_id,
                 target_id=target_id,
                 discovered_by_run_id=agent_run_id,
                 session_id=run_registry.current_session_id_for_target(target_id),
             )
-            new_vector = await loop.run_in_executor(None, db_manager.add_attack_vector, vector)
-            saved.append(new_vector)
-            await run_registry.broadcast_attack_vector(new_vector)
+            saved = await loop.run_in_executor(None, db_manager.add_attack_vector, vector)
+            await run_registry.broadcast_attack_vector(saved)
 
-        lines = "\n".join(f"- {v.description}" for v in saved)
-        result = f"Recorded {len(saved)} attack vector(s):\n{lines}" if saved else ""
-        if duplicate_descriptions:
-            dup_lines = "\n".join(f"- {d}" for d in duplicate_descriptions)
-            dup_note = (
-                f"Skipped {len(duplicate_descriptions)} already-proposed "
-                f"duplicate(s):\n{dup_lines}"
-            )
-            result = f"{result}\n{dup_note}" if result else dup_note
-        return result
+        return format_proposal_result(
+            [vector_label(p.name, p.port) for p in new_proposals],
+            [vector_label(p.name, p.port) for p in duplicates],
+        )
 
     return propose_attack_vector
 

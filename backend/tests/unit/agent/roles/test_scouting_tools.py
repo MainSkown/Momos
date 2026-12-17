@@ -1,9 +1,10 @@
 """agent_tools/roles/scouting_tools.py - propose_attack_vector/finish_scouting."""
 
 import uuid
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from pydantic import ValidationError
 
 from src.core.agent import agent_tools
 from src.core.agent.agent_tools.roles import scouting_tools
@@ -30,110 +31,175 @@ def _wire_db(monkeypatch):
     return fake_db
 
 
+def _vector(name="vsftpd 2.3.4 backdoor", port=21, description="nmap -sV: 21/tcp vsftpd 2.3.4. Test the smiley backdoor."):
+    return {"name": name, "port": port, "description": description}
+
+
+def _tool(ids, has_tested=lambda: True, register_proposed=None):
+    return scouting_tools.create_propose_attack_vector_tool(
+        ids["project_id"],
+        ids["target_id"],
+        ids["agent_run_id"],
+        has_tested=has_tested,
+        register_proposed=register_proposed,
+    )
+
+
 @pytest.mark.asyncio
 async def test_propose_attack_vector_rejected_before_any_real_tool_call(monkeypatch, ids):
     # Crawler finding #4: propose_attack_vector is gated on has_tested() -
     # calling it before a single real tool call happened this run must be
     # rejected outright, and must never touch the DB.
     fake_db = _wire_db(monkeypatch)
-    tool = scouting_tools.create_propose_attack_vector_tool(
-        ids["project_id"], ids["target_id"], ids["agent_run_id"], has_tested=lambda: False
-    )
+    tool = _tool(ids, has_tested=lambda: False)
 
-    result = await tool.ainvoke({"descriptions": ["vsftpd 2.3.4 - check known backdoor"]})
+    result = await tool.ainvoke({"vectors": [_vector()]})
 
     assert "haven't actually run anything" in result
     fake_db.add_attack_vector.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_propose_attack_vector_allowed_after_a_real_tool_call(monkeypatch, ids):
+async def test_propose_attack_vector_saves_name_port_and_description(monkeypatch, ids):
     fake_db = _wire_db(monkeypatch)
-    tool = scouting_tools.create_propose_attack_vector_tool(
-        ids["project_id"], ids["target_id"], ids["agent_run_id"], has_tested=lambda: True
+    broadcast = AsyncMock()
+    monkeypatch.setattr(scouting_tools.run_registry, "broadcast_attack_vector", broadcast)
+    tool = _tool(ids)
+
+    result = await tool.ainvoke({"vectors": [_vector()]})
+
+    saved = fake_db.add_attack_vector.call_args.args[0]
+    assert (saved.name, saved.port, saved.description) == (
+        "vsftpd 2.3.4 backdoor",
+        21,
+        "nmap -sV: 21/tcp vsftpd 2.3.4. Test the smiley backdoor.",
     )
-
-    result = await tool.ainvoke({"descriptions": ["vsftpd 2.3.4 - check known backdoor"]})
-
-    assert "Recorded 1 attack vector" in result
-    fake_db.add_attack_vector.assert_called_once()
+    assert saved.discovered_by_run_id == ids["agent_run_id"]
+    broadcast.assert_awaited_once_with(saved)
+    assert "Recorded 1 attack vector(s):\n- vsftpd 2.3.4 backdoor (port 21)" in result
 
 
 @pytest.mark.asyncio
-async def test_propose_attack_vector_whitespace_only_list_rejected(monkeypatch, ids):
+async def test_propose_attack_vector_port_is_optional(monkeypatch, ids):
     fake_db = _wire_db(monkeypatch)
-    tool = scouting_tools.create_propose_attack_vector_tool(
-        ids["project_id"], ids["target_id"], ids["agent_run_id"], has_tested=lambda: True
+    tool = _tool(ids)
+
+    result = await tool.ainvoke(
+        {"vectors": [{"name": "Weak SSH policy", "description": "sshd_config allows root login"}]}
     )
 
-    result = await tool.ainvoke({"descriptions": ["   ", ""]})
+    assert fake_db.add_attack_vector.call_args.args[0].port is None
+    assert "- Weak SSH policy\n" in result + "\n"
+
+
+@pytest.mark.asyncio
+async def test_propose_attack_vector_empty_list_rejected(monkeypatch, ids):
+    fake_db = _wire_db(monkeypatch)
+    tool = _tool(ids)
+
+    result = await tool.ainvoke({"vectors": []})
 
     assert "cannot be empty" in result
     fake_db.add_attack_vector.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_propose_attack_vector_mixed_list_saves_only_non_empty(monkeypatch, ids):
+@pytest.mark.parametrize(
+    "bad_item",
+    [_vector(port=70000), _vector(name="   "), _vector(description="")],
+    ids=["port-out-of-range", "blank-name", "empty-description"],
+)
+async def test_one_invalid_vector_rejects_the_whole_call(monkeypatch, ids, bad_item):
     fake_db = _wire_db(monkeypatch)
-    tool = scouting_tools.create_propose_attack_vector_tool(
-        ids["project_id"], ids["target_id"], ids["agent_run_id"], has_tested=lambda: True
-    )
+    tool = _tool(ids)
 
-    result = await tool.ainvoke({"descriptions": ["  ", "real vector A", "   real vector B  "]})
+    with pytest.raises(ValidationError):
+        await tool.ainvoke({"vectors": [_vector(name="valid one", port=80), bad_item]})
 
-    assert "Recorded 2 attack vector" in result
-    assert fake_db.add_attack_vector.call_count == 2
-    saved_descriptions = [c.args[0].description for c in fake_db.add_attack_vector.call_args_list]
-    assert saved_descriptions == ["real vector A", "real vector B"]
+    fake_db.add_attack_vector.assert_not_called()
+
+
+def test_tool_schema_exposes_the_vector_field_descriptions(ids):
+    schema = _tool(ids).tool_call_schema.model_json_schema()
+
+    vector_properties = schema["$defs"]["VectorProposal"]["properties"]
+    for field in ("name", "port", "description"):
+        assert vector_properties[field]["description"]
+
+
+def test_tool_docstring_tells_the_model_to_record_observed_evidence_and_next_steps(ids):
+    description = _tool(ids).description
+
+    assert "command" in description
+    assert "test next" in description
 
 
 @pytest.mark.asyncio
-async def test_propose_attack_vector_without_register_proposed_never_dedupes(monkeypatch, ids):
-    # register_proposed is optional (defaults to None) - a caller that
-    # doesn't pass it (e.g. this test, or any other direct caller of the
-    # tool factory) gets the old no-dedup behavior unchanged.
+async def test_propose_attack_vector_without_register_proposed_never_dedupes_across_calls(monkeypatch, ids):
+    # register_proposed is optional - a direct caller that doesn't pass it
+    # keeps the no-cross-call-dedup behavior.
     fake_db = _wire_db(monkeypatch)
-    tool = scouting_tools.create_propose_attack_vector_tool(
-        ids["project_id"], ids["target_id"], ids["agent_run_id"], has_tested=lambda: True
-    )
+    tool = _tool(ids)
 
-    await tool.ainvoke({"descriptions": ["same vector"]})
-    result = await tool.ainvoke({"descriptions": ["same vector"]})
+    await tool.ainvoke({"vectors": [_vector()]})
+    result = await tool.ainvoke({"vectors": [_vector()]})
 
     assert "Recorded 1 attack vector" in result
     assert fake_db.add_attack_vector.call_count == 2
 
 
 @pytest.mark.asyncio
-async def test_propose_attack_vector_register_proposed_rejects_duplicate(monkeypatch, ids):
-    # The real dedup wiring, exercised directly against the tool factory's
-    # own register_proposed parameter - ScoutingAgent._register_proposed_vector
-    # is one real implementation of this callable, but the tool's own
-    # check/skip/report logic is what's pinned here.
+async def test_duplicate_within_one_batch_is_skipped_even_without_register_proposed(monkeypatch, ids):
     fake_db = _wire_db(monkeypatch)
+    tool = _tool(ids)
+
+    result = await tool.ainvoke({"vectors": [_vector(name="FTP backdoor"), _vector(name="ftp BACKDOOR")]})
+
+    assert fake_db.add_attack_vector.call_count == 1
+    assert "Skipped 1 already-proposed duplicate" in result
+
+
+def _recording_register():
     seen = set()
 
-    def register_proposed(description: str) -> bool:
-        if description in seen:
+    def register_proposed(proposal) -> bool:
+        key = (proposal.name.casefold(), proposal.port)
+        if key in seen:
             return False
-        seen.add(description)
+        seen.add(key)
         return True
 
-    tool = scouting_tools.create_propose_attack_vector_tool(
-        ids["project_id"],
-        ids["target_id"],
-        ids["agent_run_id"],
-        has_tested=lambda: True,
-        register_proposed=register_proposed,
-    )
+    return register_proposed
 
-    first = await tool.ainvoke({"descriptions": ["vsftpd 2.3.4 - check known backdoor"]})
-    second = await tool.ainvoke({"descriptions": ["vsftpd 2.3.4 - check known backdoor"]})
+
+@pytest.mark.asyncio
+async def test_same_name_and_port_in_any_case_is_a_duplicate_and_not_saved_or_broadcast(monkeypatch, ids):
+    fake_db = _wire_db(monkeypatch)
+    broadcast = AsyncMock()
+    monkeypatch.setattr(scouting_tools.run_registry, "broadcast_attack_vector", broadcast)
+    tool = _tool(ids, register_proposed=_recording_register())
+
+    first = await tool.ainvoke({"vectors": [_vector(name="vsftpd backdoor", port=21)]})
+    second = await tool.ainvoke({"vectors": [_vector(name="VSFTPD Backdoor", port=21)]})
 
     assert "Recorded 1 attack vector" in first
-    assert "Recorded 1 attack vector" not in second
-    assert "Skipped 1 already-proposed duplicate" in second
+    assert "Recorded" not in second
+    assert "Skipped 1 already-proposed duplicate(s):\n- VSFTPD Backdoor (port 21)" in second
     fake_db.add_attack_vector.assert_called_once()
+    broadcast.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_same_name_on_a_different_port_is_not_a_duplicate(monkeypatch, ids):
+    fake_db = _wire_db(monkeypatch)
+    tool = _tool(ids, register_proposed=_recording_register())
+
+    await tool.ainvoke({"vectors": [_vector(name="Anonymous login", port=21)]})
+    result = await tool.ainvoke({"vectors": [_vector(name="Anonymous login", port=2121)]})
+
+    assert "Recorded 1 attack vector" in result
+    assert "Skipped" not in result
+    assert fake_db.add_attack_vector.call_count == 2
 
 
 @pytest.mark.asyncio

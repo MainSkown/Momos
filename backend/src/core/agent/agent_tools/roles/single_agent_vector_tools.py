@@ -23,7 +23,13 @@ from typing import Callable, List, Literal, Optional
 from langchain_core.tools import tool
 from src.core import db_manager
 from src.core.agent import agent_tools, run_registry
-from src.schemas.attack_vector_scheme import AttackVector, AttackVectorStatus
+from src.core.agent.agent_tools.roles.vector_proposals import (
+    dedup_batch,
+    format_proposal_result,
+    vector_label,
+)
+from src.core.agent.agent_tools.roles.vector_rendering import render_vector_brief
+from src.schemas.attack_vector_scheme import AttackVector, AttackVectorStatus, VectorProposal
 
 PROPOSE_ATTACK_VECTOR_TOOL_NAME = "propose_attack_vector"
 START_ATTACK_VECTOR_TOOL_NAME = "start_attack_vector"
@@ -36,6 +42,23 @@ _OUTCOME_TO_STATUS = {
 }
 
 
+def _new_pending_vector(
+    proposal: VectorProposal,
+    project_id: str,
+    target_id: str,
+    agent_run_id: str,
+) -> AttackVector:
+    return AttackVector(
+        name=proposal.name,
+        port=proposal.port,
+        description=proposal.description,
+        project_id=project_id,
+        target_id=target_id,
+        discovered_by_run_id=agent_run_id,
+        session_id=run_registry.current_session_id_for_target(target_id),
+    )
+
+
 def create_propose_attack_vector_tool(
     project_id: str,
     target_id: str,
@@ -44,19 +67,28 @@ def create_propose_attack_vector_tool(
 ):
     """Same shape as scouting_tools.create_propose_attack_vector_tool -
     batched, gated on has_tested() so the agent can't fabricate vectors
-    before actually scanning/probing anything."""
+    before actually scanning/probing anything. There is no cross-call
+    dedup in this flow, so only duplicates inside one batch collapse."""
 
     @tool(PROPOSE_ATTACK_VECTOR_TOOL_NAME)
-    async def propose_attack_vector(descriptions: List[str]) -> str:
+    async def propose_attack_vector(vectors: List[VectorProposal]) -> str:
         """Records one or more concrete, specific candidate attack vectors
-        for this target - name the service/version and what about it is
-        worth testing, not a vague "check this port" note. Batch every
-        vector you've identified so far into one call, after you've
-        actually enumerated the services they're about.
+        for this target. Call this once with every vector you've identified
+        so far, after you've actually enumerated the services they're
+        about - batch them rather than calling this tool once per vector.
+        If any one vector is invalid the whole call is rejected, so fix it
+        and send the batch again.
 
-        Args:
-            descriptions: One or more specific, actionable candidates.
-        """
+        Each vector has three fields. `name` is a short label naming the
+        service/version and the weakness (e.g. "vsftpd 2.3.4 backdoor"),
+        not a vague "check this port". `port` is the port it concerns;
+        omit it when the vector is not tied to one port. `description` is
+        what you will read when you test this vector yourself, so it must
+        carry what you actually observed - the command you ran and its key
+        output lines (trimmed), plus any version/banner evidence - and
+        exactly what to test next (e.g. "nmap -sV -p21: 21/tcp open ftp
+        vsftpd 2.3.4. Test the smiley-face backdoor, EDB-ID 49757"). Do not
+        leave out the evidence or the next step."""
         if not has_tested():
             return (
                 "You haven't actually run anything against the target yet "
@@ -66,26 +98,23 @@ def create_propose_attack_vector_tool(
                 "vector."
             )
 
-        cleaned = [d.strip() for d in descriptions if d.strip()]
-        if not cleaned:
-            return "descriptions cannot be empty."
+        if not vectors:
+            return "vectors cannot be empty."
+
+        new_proposals, duplicates = dedup_batch(vectors, lambda proposal: False)
 
         loop = asyncio.get_running_loop()
-        saved = []
-        for description in cleaned:
-            vector = AttackVector(
-                description=description,
-                project_id=project_id,
-                target_id=target_id,
-                discovered_by_run_id=agent_run_id,
-                session_id=run_registry.current_session_id_for_target(target_id),
-            )
-            new_vector = await loop.run_in_executor(None, db_manager.add_attack_vector, vector)
-            saved.append(new_vector)
-            await run_registry.broadcast_attack_vector(new_vector)
+        recorded = []
+        for proposal in new_proposals:
+            vector = _new_pending_vector(proposal, project_id, target_id, agent_run_id)
+            saved = await loop.run_in_executor(None, db_manager.add_attack_vector, vector)
+            await run_registry.broadcast_attack_vector(saved)
+            recorded.append(f"{saved.id}: {vector_label(saved.name, saved.port)}")
 
-        lines = "\n".join(f"- {v.id}: {v.description}" for v in saved)
-        return f"Recorded {len(saved)} attack vector(s):\n{lines}"
+        return format_proposal_result(
+            recorded,
+            [vector_label(p.name, p.port) for p in duplicates],
+        )
 
     return propose_attack_vector
 
@@ -135,7 +164,10 @@ def create_start_attack_vector_tool(
         set_current_vector_id(attack_vector_id)
         clear_tested()
 
-        return f"Selected {attack_vector_id}: {vector.description}. Test it for real, then call report_outcome."
+        return (
+            f"Selected {attack_vector_id}.\n{render_vector_brief(vector)}\n"
+            "Test it for real, then call report_outcome."
+        )
 
     return start_attack_vector
 
@@ -173,7 +205,7 @@ def create_report_outcome_tool(
     async def report_outcome(
         outcome: Literal["vulnerable", "not_vulnerable", "inconclusive"],
         summary: str,
-        new_vectors: Optional[List[str]] = None,
+        new_vectors: Optional[List[VectorProposal]] = None,
     ) -> str:
         """Reports the final outcome of testing your currently selected
         attack vector (see start_attack_vector). Call this exactly once per
@@ -188,7 +220,12 @@ def create_report_outcome_tool(
             summary: A short summary of what you did and found.
             new_vectors: Any OTHER candidate attack vectors you noticed
                 while testing this one - each becomes a new pending vector.
-                Leave empty if you didn't notice anything else.
+                Each item is {name, port, description}. Put in `description`
+                what you observed (the command you ran and its key output
+                lines) and what to test next, so that whoever tests the new
+                vector does not repeat your work. Omit `port` when the
+                vector is not tied to one port. Leave empty if you didn't
+                notice anything else.
         """
         attack_vector_id = get_current_vector_id()
         if attack_vector_id is None:
@@ -217,19 +254,10 @@ def create_report_outcome_tool(
             vector = await loop.run_in_executor(None, db_manager.update_attack_vector, vector)
             await run_registry.broadcast_attack_vector(vector)
 
-        for description in new_vectors or []:
-            description = description.strip()
-            if not description:
-                continue
-            new_vector = AttackVector(
-                description=description,
-                project_id=project_id,
-                target_id=target_id,
-                discovered_by_run_id=agent_run_id,
-                session_id=run_registry.current_session_id_for_target(target_id),
-            )
-            new_vector = await loop.run_in_executor(None, db_manager.add_attack_vector, new_vector)
-            await run_registry.broadcast_attack_vector(new_vector)
+        for proposal in new_vectors or []:
+            vector = _new_pending_vector(proposal, project_id, target_id, agent_run_id)
+            vector = await loop.run_in_executor(None, db_manager.add_attack_vector, vector)
+            await run_registry.broadcast_attack_vector(vector)
 
         set_current_vector_id(None)
         clear_tested()

@@ -23,7 +23,13 @@ from langchain_core.tools import tool
 
 from src.core import db_manager
 from src.core.agent import agent_tools, run_registry
+from src.core.agent.agent_tools.roles.vector_proposals import (
+    dedup_batch,
+    format_proposal_result,
+    vector_label,
+)
 from src.core.kali_integration.kali_session import KaliSessionError
+from src.schemas.attack_vector_scheme import VectorProposal
 from src.schemas.foothold_scheme import FootholdAttackVector
 
 LOCAL_ENUM_TOOL_NAME = "local_enum"
@@ -322,31 +328,37 @@ def create_propose_foothold_vector_tool(
     agent_run_id: str,
     foothold_id: str,
     has_tested: Callable[[], bool],
-    register_proposed: Optional[Callable[[str], bool]] = None,
+    register_proposed: Optional[Callable[[VectorProposal], bool]] = None,
 ):
-    """Mirrors scouting_tools.create_propose_attack_vector_tool exactly -
-    see its own docstring for the has_tested gate and register_proposed
-    dedup contract, both unchanged here. The only real difference is what
-    gets built and persisted: a FootholdAttackVector stamped with
-    foothold_id (no session_id field exists on FootholdAttackVector at
-    all, unlike AttackVector - this role's vectors are scoped to the
-    Foothold, not a TestSession), persisted via
-    db_manager.add_foothold_attack_vector and broadcast via
+    """Mirrors scouting_tools.create_propose_attack_vector_tool - see its
+    own docstring for the has_tested gate and register_proposed dedup
+    contract. The differences are what gets built and persisted: a
+    FootholdAttackVector stamped with foothold_id (no session_id field
+    exists on FootholdAttackVector at all, unlike AttackVector - this
+    role's vectors are scoped to the Foothold, not a TestSession), persisted
+    via db_manager.add_foothold_attack_vector and broadcast via
     run_registry.broadcast_foothold_attack_vector."""
 
     @tool(PROPOSE_FOOTHOLD_VECTOR_TOOL_NAME)
-    async def propose_foothold_vector(descriptions: List[str]) -> str:
+    async def propose_foothold_vector(vectors: List[VectorProposal]) -> str:
         """Records one or more concrete, specific candidate attack vectors
-        found on this foothold - name the exact finding and why it's worth
-        testing (e.g. "SUID /usr/bin/custom_backup - world-writable,
-        likely GTFOBins-style escalation"), not a vague "check this"
-        note. Call this once with every vector you've identified so far,
-        after you've actually enumerated the host they're about - batch
-        them rather than calling this tool once per vector.
+        found on this foothold. Call this once with every vector you've
+        identified so far, after you've actually enumerated the host they're
+        about - batch them rather than calling this tool once per vector.
+        If any one vector is invalid the whole call is rejected, so fix it
+        and send the batch again.
 
-        Args:
-            descriptions: One or more specific, actionable candidates.
-        """
+        Each vector has three fields. `name` is a short label naming the
+        finding and the escalation idea (e.g. "SUID /usr/local/bin/backup
+        world-writable"), not a vague "check this" note. `port` is the port
+        it concerns; omit it for a local vector, which is the usual case on
+        a foothold. `description` is what the agent that tests this vector
+        will read instead of enumerating again, so it must carry what you
+        actually observed - the command you ran and its key output lines
+        (trimmed), plus any version or permission evidence - and exactly what
+        to test next (e.g. "sudo -l: (root) NOPASSWD: /usr/bin/vim. Test
+        vim's shell escape, e.g. sudo vim -c ':!sh'"). Do not leave out the
+        evidence or the next step."""
         if not has_tested():
             return (
                 "You haven't actually run anything against this foothold "
@@ -356,44 +368,32 @@ def create_propose_foothold_vector_tool(
                 "not a candidate vector."
             )
 
-        cleaned = [d.strip() for d in descriptions if d.strip()]
-        if not cleaned:
-            return "descriptions cannot be empty."
+        if not vectors:
+            return "vectors cannot be empty."
 
-        new_descriptions = []
-        duplicate_descriptions = []
-        for description in cleaned:
-            if register_proposed is not None and not register_proposed(description):
-                duplicate_descriptions.append(description)
-            else:
-                new_descriptions.append(description)
+        def is_known(proposal: VectorProposal) -> bool:
+            return register_proposed is not None and not register_proposed(proposal)
+
+        new_proposals, duplicates = dedup_batch(vectors, is_known)
 
         loop = asyncio.get_running_loop()
-        saved = []
-        for description in new_descriptions:
+        for proposal in new_proposals:
             vector = FootholdAttackVector(
-                description=description,
+                name=proposal.name,
+                port=proposal.port,
+                description=proposal.description,
                 foothold_id=foothold_id,
                 project_id=project_id,
                 target_id=target_id,
                 discovered_by_run_id=agent_run_id,
             )
-            new_vector = await loop.run_in_executor(
-                None, db_manager.add_foothold_attack_vector, vector
-            )
-            saved.append(new_vector)
-            await run_registry.broadcast_foothold_attack_vector(new_vector)
+            saved = await loop.run_in_executor(None, db_manager.add_foothold_attack_vector, vector)
+            await run_registry.broadcast_foothold_attack_vector(saved)
 
-        lines = "\n".join(f"- {v.description}" for v in saved)
-        result = f"Recorded {len(saved)} attack vector(s):\n{lines}" if saved else ""
-        if duplicate_descriptions:
-            dup_lines = "\n".join(f"- {d}" for d in duplicate_descriptions)
-            dup_note = (
-                f"Skipped {len(duplicate_descriptions)} already-proposed "
-                f"duplicate(s):\n{dup_lines}"
-            )
-            result = f"{result}\n{dup_note}" if result else dup_note
-        return result
+        return format_proposal_result(
+            [vector_label(p.name, p.port) for p in new_proposals],
+            [vector_label(p.name, p.port) for p in duplicates],
+        )
 
     return propose_foothold_vector
 

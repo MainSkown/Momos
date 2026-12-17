@@ -29,9 +29,11 @@ from pydantic import Field
 
 from src.core.agent import agent as agent_module
 from src.core.agent import agent_tools
+from src.core.agent.agent_tools.roles.vector_rendering import BOARD_DESCRIPTION_MAX_CHARS
 from src.core.agent.agent import Agent, _mode_gate_conflict
 from src.core.database_manager import DatabaseManager
 from src.schemas import Target
+from src.schemas.attack_vector_scheme import AttackVectorStatus
 
 
 class ScriptedLLM(BaseChatModel):
@@ -277,6 +279,43 @@ class TestRecordEnumeration:
         agent._record_enumeration({"21": {"version": "vsftpd 2.3.4"}})
 
         assert agent._pending_enumeration == {"21": {"version": "vsftpd 2.3.4"}}
+
+
+class TestVectorBoardRendering:
+    def _agent_with_vector(self, monkeypatch, fake_db_manager, description):
+        vector = MagicMock(id="v1", status=AttackVectorStatus.PENDING, port=21, description=description)
+        vector.name = "vsftpd backdoor"
+        fake_db_manager.get_attack_vectors_for_target.return_value = [vector]
+        return _build_agent(
+            monkeypatch, ScriptedLLM(responses=[]), FakeSessionManager(), fake_db_manager, InMemorySaver()
+        )
+
+    def test_board_line_shows_name_port_and_truncated_description(self, monkeypatch, fake_db_manager):
+        agent = self._agent_with_vector(monkeypatch, fake_db_manager, "e" * 2000)
+
+        message = agent._render_context_message({"messages": []})
+
+        vector_line = next(l for l in message.content.splitlines() if "v1" in l)
+        assert vector_line.endswith("v1: vsftpd backdoor (port 21) — " + "e" * BOARD_DESCRIPTION_MAX_CHARS + "…")
+        assert "e" * 2000 not in message.content
+
+    def test_currently_testing_section_carries_the_full_description_while_board_line_stays_short(
+        self, monkeypatch, fake_db_manager
+    ):
+        evidence = "e" * 300 + " END-OF-EVIDENCE"
+        agent = self._agent_with_vector(monkeypatch, fake_db_manager, evidence)
+        agent._current_attack_vector_id = "v1"
+
+        message = agent._render_context_message({"messages": []})
+
+        lines = message.content.splitlines()
+        board_line = next(l for l in lines if l.strip().startswith("- v1:"))
+        assert board_line.endswith("…")
+        assert "END-OF-EVIDENCE" not in board_line
+        testing_index = next(i for i, l in enumerate(lines) if l.startswith("### Currently testing: v1"))
+        assert lines[testing_index + 1] == "Name: vsftpd backdoor"
+        assert lines[testing_index + 2] == "Port: 21"
+        assert "Description:\n" + evidence in message.content
 
 
 class TestVulnerabilityClaimTracking:

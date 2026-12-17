@@ -12,9 +12,10 @@ no parsing-model/Ollama call ever happens here, so it's exercised for
 real rather than mocked out."""
 
 import uuid
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from pydantic import ValidationError
 
 from src.core.agent import agent_tools
 from src.core.agent.agent_tools.roles import foothold_scouting_tools
@@ -230,78 +231,163 @@ def _wire_db(monkeypatch):
     return fake_db
 
 
+FOOTHOLD_SUID = {
+    "name": "world-writable SUID backup script",
+    "port": None,
+    "description": "find / -perm -4000: /usr/local/bin/backup.sh owned by bob, mode 4777. Test writing to it for root escalation.",
+}
+
+
+def _tool(ids, has_tested=lambda: True, register_proposed=None):
+    return foothold_scouting_tools.create_propose_foothold_vector_tool(
+        ids["project_id"],
+        ids["target_id"],
+        ids["agent_run_id"],
+        ids["foothold_id"],
+        has_tested=has_tested,
+        register_proposed=register_proposed,
+    )
+
+
+def _propose_tool(ids, monkeypatch, has_tested=lambda: True, register_proposed=None):
+    fake_db = _wire_db(monkeypatch)
+    return _tool(ids, has_tested, register_proposed), fake_db
+
+
+def _patch_broadcast(monkeypatch):
+    broadcast = AsyncMock()
+    monkeypatch.setattr(foothold_scouting_tools.run_registry, "broadcast_foothold_attack_vector", broadcast)
+    return broadcast
+
+
+def _recording_register():
+    seen = set()
+
+    def register_proposed(proposal) -> bool:
+        key = (proposal.name.casefold(), proposal.port)
+        if key in seen:
+            return False
+        seen.add(key)
+        return True
+
+    return register_proposed
+
+
 @pytest.mark.asyncio
 class TestProposeFootholdVector:
     async def test_rejected_before_any_real_tool_call(self, monkeypatch, ids):
-        fake_db = _wire_db(monkeypatch)
-        tool = foothold_scouting_tools.create_propose_foothold_vector_tool(
-            ids["project_id"], ids["target_id"], ids["agent_run_id"], ids["foothold_id"],
-            has_tested=lambda: False,
-        )
+        tool, fake_db = _propose_tool(ids, monkeypatch, has_tested=lambda: False)
 
-        result = await tool.ainvoke({"descriptions": ["world-writable SUID backup script"]})
+        result = await tool.ainvoke({"vectors": [FOOTHOLD_SUID]})
 
         assert "haven't actually run anything" in result
         fake_db.add_foothold_attack_vector.assert_not_called()
 
     async def test_empty_batch_rejected(self, monkeypatch, ids):
-        fake_db = _wire_db(monkeypatch)
-        tool = foothold_scouting_tools.create_propose_foothold_vector_tool(
-            ids["project_id"], ids["target_id"], ids["agent_run_id"], ids["foothold_id"],
-            has_tested=lambda: True,
-        )
+        tool, fake_db = _propose_tool(ids, monkeypatch)
 
-        result = await tool.ainvoke({"descriptions": ["   ", ""]})
+        result = await tool.ainvoke({"vectors": []})
 
         assert "cannot be empty" in result
         fake_db.add_foothold_attack_vector.assert_not_called()
 
-    async def test_new_description_persisted_with_the_right_foothold_id(self, monkeypatch, ids):
-        fake_db = _wire_db(monkeypatch)
-        tool = foothold_scouting_tools.create_propose_foothold_vector_tool(
-            ids["project_id"], ids["target_id"], ids["agent_run_id"], ids["foothold_id"],
-            has_tested=lambda: True,
-        )
+    async def test_saves_name_port_and_description_with_the_right_foothold_id(self, monkeypatch, ids):
+        tool, fake_db = _propose_tool(ids, monkeypatch)
+        broadcast = _patch_broadcast(monkeypatch)
 
-        result = await tool.ainvoke(
-            {"descriptions": ["world-writable SUID backup script"]}
+        result = await tool.ainvoke({"vectors": [FOOTHOLD_SUID]})
+
+        saved = fake_db.add_foothold_attack_vector.call_args.args[0]
+        assert (saved.name, saved.port, saved.description) == (
+            "world-writable SUID backup script",
+            None,
+            FOOTHOLD_SUID["description"],
         )
+        assert str(saved.foothold_id) == ids["foothold_id"]
+        assert str(saved.project_id) == ids["project_id"]
+        assert str(saved.target_id) == ids["target_id"]
+        assert str(saved.discovered_by_run_id) == ids["agent_run_id"]
+        assert not hasattr(saved, "session_id")
+        broadcast.assert_awaited_once_with(saved)
+        assert "Recorded 1 attack vector(s):\n- world-writable SUID backup script" in result
+
+    async def test_port_is_kept_when_given(self, monkeypatch, ids):
+        tool, fake_db = _propose_tool(ids, monkeypatch)
+
+        result = await tool.ainvoke({"vectors": [{**FOOTHOLD_SUID, "name": "MySQL root no password", "port": 3306}]})
+
+        assert fake_db.add_foothold_attack_vector.call_args.args[0].port == 3306
+        assert "- MySQL root no password (port 3306)" in result
+
+    async def test_same_name_on_another_port_is_proposed_as_new(self, monkeypatch, ids):
+        tool, fake_db = _propose_tool(ids, monkeypatch, register_proposed=_recording_register())
+
+        await tool.ainvoke({"vectors": [{**FOOTHOLD_SUID, "port": 80}]})
+        result = await tool.ainvoke({"vectors": [{**FOOTHOLD_SUID, "port": 8080}]})
 
         assert "Recorded 1 attack vector" in result
-        fake_db.add_foothold_attack_vector.assert_called_once()
-        saved_vector = fake_db.add_foothold_attack_vector.call_args.args[0]
-        assert saved_vector.description == "world-writable SUID backup script"
-        assert str(saved_vector.foothold_id) == ids["foothold_id"]
-        assert str(saved_vector.project_id) == ids["project_id"]
-        assert str(saved_vector.target_id) == ids["target_id"]
-        assert str(saved_vector.discovered_by_run_id) == ids["agent_run_id"]
-        assert not hasattr(saved_vector, "session_id")
+        assert fake_db.add_foothold_attack_vector.call_count == 2
 
-    async def test_duplicate_per_register_proposed_is_skipped_not_persisted_twice(
+    async def test_same_name_and_port_in_any_case_is_a_duplicate_and_not_saved_or_broadcast(
         self, monkeypatch, ids
     ):
-        fake_db = _wire_db(monkeypatch)
-        seen = set()
+        tool, fake_db = _propose_tool(ids, monkeypatch, register_proposed=_recording_register())
+        broadcast = _patch_broadcast(monkeypatch)
 
-        def register_proposed(description: str) -> bool:
-            if description in seen:
-                return False
-            seen.add(description)
-            return True
-
-        tool = foothold_scouting_tools.create_propose_foothold_vector_tool(
-            ids["project_id"], ids["target_id"], ids["agent_run_id"], ids["foothold_id"],
-            has_tested=lambda: True,
-            register_proposed=register_proposed,
-        )
-
-        first = await tool.ainvoke({"descriptions": ["same vector"]})
-        second = await tool.ainvoke({"descriptions": ["same vector"]})
+        first = await tool.ainvoke({"vectors": [{**FOOTHOLD_SUID, "name": "suid backup", "port": None}]})
+        second = await tool.ainvoke({"vectors": [{**FOOTHOLD_SUID, "name": "SUID Backup", "port": None}]})
 
         assert "Recorded 1 attack vector" in first
-        assert "Recorded 1 attack vector" not in second
-        assert "Skipped 1 already-proposed duplicate" in second
-        fake_db.add_foothold_attack_vector.assert_called_once()
+        assert "Recorded" not in second
+        assert "Skipped 1 already-proposed duplicate(s):\n- SUID Backup" in second
+        assert fake_db.add_foothold_attack_vector.call_count == 1
+        broadcast.assert_awaited_once()
+
+    async def test_duplicate_within_one_batch_is_skipped_even_without_register_proposed(
+        self, monkeypatch, ids
+    ):
+        tool, fake_db = _propose_tool(ids, monkeypatch)
+
+        result = await tool.ainvoke({"vectors": [FOOTHOLD_SUID, {**FOOTHOLD_SUID, "name": FOOTHOLD_SUID["name"].upper()}]})
+
+        assert fake_db.add_foothold_attack_vector.call_count == 1
+        assert "Skipped 1 already-proposed duplicate" in result
+
+    @pytest.mark.parametrize(
+        ("bad_fields", "offending_field"),
+        [
+            ({"port": 70000}, "port"),
+            ({"name": "   "}, "name"),
+            ({"description": ""}, "description"),
+        ],
+        ids=["port-out-of-range", "blank-name", "empty-description"],
+    )
+    async def test_one_invalid_vector_rejects_the_whole_call(
+        self, monkeypatch, ids, bad_fields, offending_field
+    ):
+        tool, fake_db = _propose_tool(ids, monkeypatch)
+
+        with pytest.raises(ValidationError, match=rf"vectors\.1\.{offending_field}"):
+            await tool.ainvoke({"vectors": [FOOTHOLD_SUID, {**FOOTHOLD_SUID, **bad_fields}]})
+
+        fake_db.add_foothold_attack_vector.assert_not_called()
+
+
+def test_tool_schema_exposes_the_vector_field_descriptions(ids):
+    tool = _tool(ids)
+
+    vector_properties = tool.tool_call_schema.model_json_schema()["$defs"]["VectorProposal"]["properties"]
+
+    for field in ("name", "port", "description"):
+        assert vector_properties[field]["description"]
+
+def test_tool_docstring_tells_the_model_to_record_observed_evidence_and_next_steps(ids):
+    tool = _tool(ids)
+
+    assert "command" in tool.description
+    assert "test next" in tool.description
+
+
 
 
 @pytest.mark.asyncio

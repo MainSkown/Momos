@@ -23,6 +23,7 @@ from langgraph.prebuilt import ToolNode
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from . import agent_tools, run_registry
+from .agent_tools.roles.vector_rendering import render_vector_board_line, render_vector_brief
 from src.core.kali_integration import kali_registry
 from src.schemas import AgentTargetScope, Target
 from src.core import db_manager, ollama_manager, settings, tool_groups
@@ -831,7 +832,7 @@ class Agent:
                     continue
                 lines.append(f"{status} ({len(group)}):")
                 for v in group:
-                    lines.append(f"  - {v.id}: {v.description}")
+                    lines.append(f"  - {render_vector_board_line(v)}")
 
         current_vector_id = self._current_attack_vector_id
         if current_vector_id is None:
@@ -843,8 +844,13 @@ class Agent:
             )
         else:
             current = next((v for v in vectors if str(v.id) == current_vector_id), None)
-            description = current.description if current else "(not found - may have been removed)"
-            lines.append(f"### Currently testing: {current_vector_id} - {description}")
+            if current is None:
+                lines.append(
+                    f"### Currently testing: {current_vector_id} - (not found - may have been removed)"
+                )
+            else:
+                lines.append(f"### Currently testing: {current_vector_id}")
+                lines.append(render_vector_brief(current))
             lines.append(
                 "Focus on this vector. Before improvising your own exploit/"
                 "payload (e.g. a hand-rolled one-liner), check for an "

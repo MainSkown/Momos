@@ -22,6 +22,7 @@ from langchain_core.tools import tool
 from src.core import db_manager
 from src.core import tool_groups as tool_groups_module
 from src.core.agent import agent_checkpointer, run_registry
+from src.core.agent.agent_tools.roles.vector_rendering import render_vector_brief
 from src.core.agent.roles import common
 from src.core.kali_integration import kali_registry
 from src.schemas.agent_run_scheme import AgentRunState
@@ -411,6 +412,7 @@ def create_dispatch_pentest_batch_tool(
                 reasoning, context_window = await common.resolve_model_capabilities(
                     model_name, project_settings.max_context_window
                 )
+                vector_brief = render_vector_brief(vector)
                 agent = pentesting_mod.PentestingAgent(
                     model_name=model_name,
                     checkpointer=agent_checkpointer.checkpointer,
@@ -418,7 +420,7 @@ def create_dispatch_pentest_batch_tool(
                     target_id=target_id,
                     agent_run_id=agent_run_id,
                     attack_vector_id=vector_id,
-                    attack_vector_description=vector.description,
+                    attack_vector_brief=vector_brief,
                     reasoning=reasoning,
                     context_window=context_window,
                     allow_shell=project_settings.allow_shell,
@@ -426,7 +428,7 @@ def create_dispatch_pentest_batch_tool(
                     enabled_tools=sorted(effective_ids),
                 )
                 rendered_prompt = common.render_target_prompt(
-                    prompt_template, target, attack_vector=vector.description
+                    prompt_template, target, attack_vector=vector_brief
                 )
                 await _drain_sub_agent(
                     agent.start_agent(
@@ -871,6 +873,7 @@ def create_dispatch_foothold_pentest_batch_tool(
                 reasoning, context_window = await common.resolve_model_capabilities(
                     model_name, project_settings.max_context_window
                 )
+                vector_brief = render_vector_brief(vector)
                 agent = foothold_pentesting_mod.FootholdPentestingAgent(
                     model_name=model_name,
                     checkpointer=agent_checkpointer.checkpointer,
@@ -879,7 +882,7 @@ def create_dispatch_foothold_pentest_batch_tool(
                     agent_run_id=agent_run_id,
                     foothold_id=vector.foothold_id,
                     foothold_attack_vector_id=vector_id,
-                    foothold_attack_vector_description=vector.description,
+                    foothold_attack_vector_brief=vector_brief,
                     reasoning=reasoning,
                     context_window=context_window,
                 )
@@ -887,7 +890,7 @@ def create_dispatch_foothold_pentest_batch_tool(
                     None, db_manager.get_foothold, vector.foothold_id
                 )
                 rendered_prompt = common.render_foothold_prompt(
-                    prompt_template, foothold, foothold_attack_vector=vector.description
+                    prompt_template, foothold, foothold_attack_vector=vector_brief
                 )
                 await _drain_sub_agent(
                     agent.start_agent(

@@ -29,6 +29,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from src.core import db_manager, ollama_manager
 from src.core.agent import agent_tools, run_registry
+from src.core.agent.agent_tools.roles.vector_rendering import render_vector_board_line
 from src.schemas.attack_vector_scheme import AttackVectorStatus
 from .. import common
 from src.core.agent.agent_tools.roles import orchestrator_tools
@@ -134,7 +135,7 @@ class OrchestratorAgent:
                 lines.append(f"{status} ({len(group)}):")
                 for v in group:
                     reported = " [reported]" if v.linked_vulnerability_id else ""
-                    lines.append(f"  - {v.id}: {v.description}{reported}")
+                    lines.append(f"  - {render_vector_board_line(v)}{reported}")
 
         lines.append("")
         if not self._scouting_done:
@@ -186,7 +187,7 @@ class OrchestratorAgent:
                         note = ""
                         if status == AttackVectorStatus.PENDING.value and not self._allow_foothold_pentesting:
                             note = " (found, but foothold pentesting is disabled for this project - cannot dispatch)"
-                        lines.append(f"    - {v.id}: {v.description}{reported}{note}")
+                        lines.append(f"    - {render_vector_board_line(v)}{reported}{note}")
                 if not fv_lines_added and f.scouted:
                     lines.append("  (no local attack vectors proposed)")
 

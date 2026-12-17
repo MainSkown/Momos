@@ -26,6 +26,7 @@ from src.core.agent.roles.agents import (
     scouting_agent,
 )
 from src.core.agent.agent_tools.roles import orchestrator_tools
+from src.core.agent.agent_tools.roles.vector_rendering import render_vector_brief
 from src.core.kali_integration import kali_registry
 from src.schemas.agent_run_scheme import AgentRunState
 from src.schemas.attack_vector_scheme import AttackVectorStatus
@@ -57,9 +58,11 @@ class _FakeSubAgent:
         self.outcome = {"outcome": "vulnerable", "summary": "ok", "new_vectors": []}
         self.created_vulnerability = None
         self.kwargs = kwargs
+        self.start_kwargs = None
         _FakeSubAgent.instances.append(self)
 
     async def start_agent(self, *args, **kwargs):
+        self.start_kwargs = kwargs
         return
         yield  # pragma: no cover - makes this an async generator
 
@@ -1020,3 +1023,64 @@ async def test_dispatch_foothold_pentest_batch_threads_foothold_attack_vector_id
     assert len(finished_calls) == 1
     assert finished_calls[0]["foothold_attack_vector_id"] == "fv-1"
     assert finished_calls[0].get("attack_vector_id") is None
+
+
+# --- Hand-off: the assigned agent gets the full brief, not just the description ---
+
+
+def _detailed_vector(vector, name="vsftpd backdoor", port=21, description="x" * 2000):
+    vector.name = name
+    vector.port = port
+    vector.description = description
+    return vector
+
+
+def _settings_with_prompt_templates(fake_db):
+    fake_db.get_project_settings.return_value.pentesting_starting_prompt = "{{attack_vector}}"
+    fake_db.get_project_settings.return_value.foothold_pentesting_starting_prompt = (
+        "{{foothold_attack_vector}}"
+    )
+
+
+@pytest.mark.asyncio
+async def test_dispatch_pentest_batch_hands_the_full_brief_to_the_agent_and_prompt(monkeypatch, ids):
+    fake_db = _wire_common_mocks(monkeypatch, ids)
+    _settings_with_prompt_templates(fake_db)
+    vector = _detailed_vector(_pending_vector("v-1", ids["target_id"]))
+    fake_db.get_attack_vector.return_value = vector
+    fake_db.update_attack_vector.side_effect = lambda v: v
+
+    tool = orchestrator_tools.create_dispatch_pentest_batch_tool(
+        ids["project_id"], ids["target_id"], ids["orchestrator_run_id"], False
+    )
+    await tool.ainvoke({"vector_ids": ["v-1"]})
+
+    brief = render_vector_brief(vector)
+    agent = _FakeSubAgent.instances[0]
+    assert agent.kwargs["attack_vector_brief"] == brief
+    assert agent.start_kwargs["start_prompt"] == brief
+    assert "Port: 21" in brief and "x" * 2000 in brief
+
+
+@pytest.mark.asyncio
+async def test_dispatch_foothold_pentest_batch_hands_the_full_brief_to_the_agent_and_prompt(
+    monkeypatch, ids
+):
+    fake_db = _wire_common_mocks(monkeypatch, ids)
+    _settings_with_prompt_templates(fake_db)
+    vector = _detailed_vector(
+        _pending_foothold_vector("fv-1", ids["target_id"]), name="sudo misconfig", port=None
+    )
+    fake_db.get_foothold_attack_vector.return_value = vector
+    fake_db.update_foothold_attack_vector.side_effect = lambda v: v
+
+    tool = orchestrator_tools.create_dispatch_foothold_pentest_batch_tool(
+        ids["project_id"], ids["target_id"], ids["orchestrator_run_id"], False
+    )
+    await tool.ainvoke({"vector_ids": ["fv-1"]})
+
+    brief = render_vector_brief(vector)
+    agent = _FakeSubAgent.instances[0]
+    assert agent.kwargs["foothold_attack_vector_brief"] == brief
+    assert agent.start_kwargs["start_prompt"] == brief
+    assert "Name: sudo misconfig" in brief and "Port:" not in brief

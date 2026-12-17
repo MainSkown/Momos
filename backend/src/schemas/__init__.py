@@ -4,7 +4,7 @@ from .target_scheme import Target, TargetBase, ResponseTarget, AgentTargetScope
 from .vulnerability_scheme import Vulnerability, VulnerabilityBase, ResponseVulnerability, SEVERITY_LEVELS, severity_label
 from .agent_log_scheme import AgentLog, AgentLogBase, AgentLogResponse, AgentLogType
 from .agent_run_scheme import AgentRun, AgentRunBase, AgentRunResponse, AgentRunState, AGENT_RUN_ROLES
-from .attack_vector_scheme import AttackVector, AttackVectorBase, ResponseAttackVector, AttackVectorStatus
+from .attack_vector_scheme import AttackVector, AttackVectorBase, ResponseAttackVector, AttackVectorStatus, VectorContentBase, VectorProposal
 from .foothold_scheme import Foothold, FootholdBase, ResponseFoothold, FootholdAttackVector, FootholdAttackVectorBase, ResponseFootholdAttackVector
 from .test_session_scheme import (
     TestSession,
@@ -43,7 +43,7 @@ __all__ = [
     "Vulnerability", "VulnerabilityBase", "ResponseVulnerability", "SEVERITY_LEVELS", "severity_label",
     "AgentLog", "AgentLogBase", "AgentLogResponse", "AgentLogType",
     "AgentRun", "AgentRunBase", "AgentRunResponse", "AgentRunState", "AGENT_RUN_ROLES",
-    "AttackVector", "AttackVectorBase", "ResponseAttackVector", "AttackVectorStatus",
+    "AttackVector", "AttackVectorBase", "ResponseAttackVector", "AttackVectorStatus", "VectorContentBase", "VectorProposal",
     "Foothold", "FootholdBase", "ResponseFoothold",
     "FootholdAttackVector", "FootholdAttackVectorBase", "ResponseFootholdAttackVector",
     "TestSession", "TestSessionBase", "TestSessionResponse", "TestSessionDetailResponse", "TestSessionOutcome",

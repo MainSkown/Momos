@@ -49,58 +49,138 @@ def _make_agent(monkeypatch, allow_shell=False):
 # and showing it now gets written, and that a repeat name is deduped.
 
 
-@pytest.mark.asyncio
-async def test_propose_attack_vector_populates_the_dedup_buffer(monkeypatch):
-    agent = _make_agent(monkeypatch)
+FTP_BACKDOOR = {
+    "name": "vsftpd 2.3.4 backdoor",
+    "port": 21,
+    "description": "nmap -sV -p21: vsftpd 2.3.4. Test the smiley-face backdoor.",
+}
 
+
+def _propose_tool_for(agent, monkeypatch):
     fake_db = MagicMock()
     fake_db.add_attack_vector.side_effect = lambda v: v
     monkeypatch.setattr(scouting_tools, "db_manager", fake_db)
-
-    propose_tool = next(
-        t for t in agent.tools if t.name == scouting_tools.PROPOSE_ATTACK_VECTOR_TOOL_NAME
-    )
+    monkeypatch.setattr(scouting_tools.run_registry, "broadcast_attack_vector", AsyncMock())
     agent._mark_tested()  # has_tested() must be True for the tool to accept anything
+    tool = next(t for t in agent.tools if t.name == scouting_tools.PROPOSE_ATTACK_VECTOR_TOOL_NAME)
+    return tool, fake_db
 
-    result = await propose_tool.ainvoke({"descriptions": ["vsftpd 2.3.4 on port 21 - check backdoor"]})
+
+@pytest.mark.asyncio
+async def test_propose_attack_vector_populates_the_dedup_buffer_with_labels(monkeypatch):
+    agent = _make_agent(monkeypatch)
+    propose_tool, _ = _propose_tool_for(agent, monkeypatch)
+
+    result = await propose_tool.ainvoke({"vectors": [FTP_BACKDOOR]})
 
     assert "Recorded 1 attack vector" in result
-    # The fix: a real, successful propose call now writes into the buffer
-    # _call_model drains into ScoutingState.proposed_vectors - the "don't
-    # repeat these" context block has something to render.
-    assert agent._pending_proposed_vectors == ["vsftpd 2.3.4 on port 21 - check backdoor"]
-
-    # Confirm the state update _call_model would produce is equally
-    # populated, proving the whole pipeline (tool -> buffer -> state) is
-    # wired, not just the buffer in isolation.
-    state_update_proposed_vectors = list({"proposed_vectors": []}.get("proposed_vectors") or [])
-    state_update_proposed_vectors.extend(agent._pending_proposed_vectors)
-    assert state_update_proposed_vectors == ["vsftpd 2.3.4 on port 21 - check backdoor"]
+    # The buffer _call_model drains into ScoutingState.proposed_vectors - the
+    # "don't repeat these" context block renders it.
+    assert agent._pending_proposed_vectors == ["vsftpd 2.3.4 backdoor (port 21)"]
 
 
 @pytest.mark.asyncio
 async def test_propose_attack_vector_rejects_an_already_proposed_duplicate(monkeypatch):
     agent = _make_agent(monkeypatch)
+    propose_tool, fake_db = _propose_tool_for(agent, monkeypatch)
 
-    fake_db = MagicMock()
-    fake_db.add_attack_vector.side_effect = lambda v: v
-    monkeypatch.setattr(scouting_tools, "db_manager", fake_db)
-
-    propose_tool = next(
-        t for t in agent.tools if t.name == scouting_tools.PROPOSE_ATTACK_VECTOR_TOOL_NAME
-    )
-    agent._mark_tested()
-
-    first = await propose_tool.ainvoke({"descriptions": ["vsftpd 2.3.4 on port 21 - check backdoor"]})
+    first = await propose_tool.ainvoke({"vectors": [FTP_BACKDOOR]})
     assert "Recorded 1 attack vector" in first
 
-    second = await propose_tool.ainvoke({"descriptions": ["vsftpd 2.3.4 on port 21 - check backdoor"]})
+    second = await propose_tool.ainvoke({"vectors": [{**FTP_BACKDOOR, "name": "VSFTPD 2.3.4 Backdoor"}]})
 
-    # The duplicate must be rejected, not saved again, and the buffer must
-    # not grow a second copy of the same description.
     assert "Skipped 1 already-proposed duplicate" in second
     assert fake_db.add_attack_vector.call_count == 1
-    assert agent._pending_proposed_vectors == ["vsftpd 2.3.4 on port 21 - check backdoor"]
+    assert agent._pending_proposed_vectors == ["vsftpd 2.3.4 backdoor (port 21)"]
+
+
+@pytest.mark.asyncio
+async def test_duplicate_is_still_rejected_after_the_buffer_was_drained_by_a_turn(monkeypatch):
+    agent = _make_agent(monkeypatch)
+    agent.llm_with_tools.ainvoke = AsyncMock(return_value=AIMessage(content="ok", tool_calls=[]))
+    propose_tool, fake_db = _propose_tool_for(agent, monkeypatch)
+    await propose_tool.ainvoke({"vectors": [FTP_BACKDOOR]})
+
+    update = await agent._call_model(
+        {"messages": [], "target_scope": {}, "enumeration": {}, "proposed_vectors": []}
+    )
+    second = await propose_tool.ainvoke({"vectors": [FTP_BACKDOOR]})
+
+    assert update["proposed_vectors"] == ["vsftpd 2.3.4 backdoor (port 21)"]
+    assert "Skipped 1 already-proposed duplicate" in second
+    assert fake_db.add_attack_vector.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_same_name_on_another_port_is_proposed_as_new(monkeypatch):
+    agent = _make_agent(monkeypatch)
+    propose_tool, fake_db = _propose_tool_for(agent, monkeypatch)
+
+    await propose_tool.ainvoke({"vectors": [FTP_BACKDOOR]})
+    result = await propose_tool.ainvoke({"vectors": [{**FTP_BACKDOOR, "port": 2121}]})
+
+    assert "Recorded 1 attack vector" in result
+    assert fake_db.add_attack_vector.call_count == 2
+    assert agent._pending_proposed_vectors == [
+        "vsftpd 2.3.4 backdoor (port 21)",
+        "vsftpd 2.3.4 backdoor (port 2121)",
+    ]
+
+
+def test_context_message_lists_proposed_vector_labels(monkeypatch):
+    agent = _make_agent(monkeypatch)
+
+    message = agent._render_context_message(
+        {
+            "messages": [],
+            "target_scope": {},
+            "enumeration": {},
+            "proposed_vectors": ["vsftpd 2.3.4 backdoor (port 21)"],
+        }
+    )
+
+    assert "Attack vectors already proposed - don't repeat these:\n- vsftpd 2.3.4 backdoor (port 21)" in (
+        message.content
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "checkpointed_entry",
+    ["vsftpd 2.3.4 on port 21 - check backdoor", "vsftpd 2.3.4 backdoor (port 21)"],
+    ids=["old-format-description", "label"],
+)
+async def test_resumed_run_loads_checkpointed_entries_without_error(monkeypatch, checkpointed_entry):
+    agent = _make_agent(monkeypatch)
+    propose_tool, fake_db = _propose_tool_for(agent, monkeypatch)
+    config = {"configurable": {"thread_id": "t-resume"}}
+    await agent.app.aupdate_state(
+        config,
+        {
+            "messages": [AIMessage(content="ok", tool_calls=[])],
+            "proposed_vectors": [checkpointed_entry],
+            "finish_summary": None,
+        },
+        as_node="agent",
+    )
+
+    async def fake_run_graph_loop(*args, **kwargs):
+        return
+        yield  # pragma: no cover - makes this an async generator
+
+    monkeypatch.setattr(scouting_mod.common, "run_graph_loop", fake_run_graph_loop)
+    async for _ in agent.start_agent(
+        target=None, start_prompt="go", thread_id="t-resume", should_interrupt=True, stop_event=None
+    ):
+        pass
+
+    result = await propose_tool.ainvoke({"vectors": [FTP_BACKDOOR]})
+
+    if checkpointed_entry == "vsftpd 2.3.4 backdoor (port 21)":
+        assert "Skipped 1 already-proposed duplicate" in result
+        fake_db.add_attack_vector.assert_not_called()
+    else:
+        assert "Recorded 1 attack vector" in result
 
 
 # --- Enumeration merge logic (pure-ish, via the real _record_enumeration) ---

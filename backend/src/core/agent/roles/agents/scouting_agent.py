@@ -30,6 +30,8 @@ from src.core.kali_integration import kali_registry
 from src.schemas import AgentTargetScope, Target
 from .. import common
 from src.core.agent.agent_tools.roles import scouting_tools
+from src.core.agent.agent_tools.roles.vector_proposals import vector_label
+from src.schemas.attack_vector_scheme import VectorProposal
 
 _MAX_ENUMERATION_PROPOSED_SHOWN = 40
 
@@ -79,9 +81,9 @@ class ScoutingAgent:
         self._has_real_action: bool = False
         self._pending_enumeration: Dict[str, dict] = {}
         self._pending_proposed_vectors: List[str] = []
-        # Every description ever accepted this run (both already drained
-        # into persisted proposed_vectors AND still sitting in
-        # _pending_proposed_vectors) - the real dedup check
+        # Casefolded label of every vector ever accepted this run (both
+        # already drained into persisted proposed_vectors AND still sitting
+        # in _pending_proposed_vectors) - the real dedup check
         # _register_proposed_vector needs, since _pending_proposed_vectors
         # alone gets cleared every _call_model turn and so can't catch a
         # repeat proposed several turns after the first one. Seeded from
@@ -135,20 +137,21 @@ class ScoutingAgent:
     def _record_enumeration(self, entries: Dict[str, dict]):
         self._pending_enumeration.update(entries)
 
-    def _register_proposed_vector(self, description: str) -> bool:
+    def _register_proposed_vector(self, proposal: VectorProposal) -> bool:
         """The real dedup check+update propose_attack_vector needs - see
         scouting_tools.create_propose_attack_vector_tool's own docstring.
-        Returns False (reject, don't save) for a description already in
-        _proposed_vector_history; otherwise records it into both that
+        Returns False (reject, don't save) for a name+port already in
+        _proposed_vector_history; otherwise records its label into both that
         history set (permanent, for future dedup checks) and
         _pending_proposed_vectors (drained into the persisted
         ScoutingState.proposed_vectors by _call_model, so the "already
         proposed - don't repeat" context block actually has something to
         show) and returns True."""
-        if description in self._proposed_vector_history:
+        label = vector_label(proposal.name, proposal.port)
+        if label.casefold() in self._proposed_vector_history:
             return False
-        self._proposed_vector_history.add(description)
-        self._pending_proposed_vectors.append(description)
+        self._proposed_vector_history.add(label.casefold())
+        self._pending_proposed_vectors.append(label)
         return True
 
     def _mark_tested(self):
@@ -311,7 +314,9 @@ class ScoutingAgent:
             # Resuming a crashed/paused run - reseed the dedup history from
             # whatever's already persisted so a vector proposed before the
             # crash isn't proposed again as if new.
-            self._proposed_vector_history = set(existing_state.values.get("proposed_vectors") or [])
+            self._proposed_vector_history = {
+                entry.casefold() for entry in existing_state.values.get("proposed_vectors") or []
+            }
         else:
             target_scope: AgentTargetScope = {
                 "name": target.name,

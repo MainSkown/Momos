@@ -22,6 +22,7 @@ def make_foothold(**overrides) -> Foothold:
 
 def make_foothold_attack_vector(**overrides) -> FootholdAttackVector:
     fields = dict(
+        name="writable cron.d",
         description="writable /etc/cron.d entry",
         foothold_id=uuid.uuid4(),
         project_id=uuid.uuid4(),
@@ -92,6 +93,8 @@ def test_response_foothold_attack_vector_round_trips_its_fields():
 
     response = ResponseFootholdAttackVector.model_validate(vector)
 
+    assert response.name == "writable cron.d"
+    assert response.port is None
     assert response.description == vector.description
     assert response.status == AttackVectorStatus.TESTING
     assert response.result_summary == "in progress"

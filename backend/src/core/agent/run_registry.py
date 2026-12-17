@@ -28,6 +28,7 @@ from typing import Awaitable, Callable, Dict, List, Optional, Tuple, TypeVar
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from src.core import db_manager, settings
 from src.core.agent import agent_tools
+from src.core.agent.agent_tools.roles.vector_proposals import vector_label
 from src.schemas.agent_log_scheme import AgentLog, AgentLogResponse, AgentLogType
 from src.schemas.agent_run_scheme import AgentRun, AgentRunResponse, AgentRunState
 from src.schemas.attack_vector_scheme import AttackVector, ResponseAttackVector
@@ -358,6 +359,14 @@ def stringify_content(content) -> str:
     return content if isinstance(content, str) else str(content)
 
 
+def _proposed_vector_label(item) -> str:
+    # Runs on the model's raw, not-yet-validated arguments, so a malformed
+    # item must degrade to text instead of raising.
+    if not isinstance(item, dict):
+        return str(item)
+    return vector_label(str(item.get("name", "")), item.get("port"))
+
+
 def render_tool_call_content(tool_name: str, args: dict) -> str:
     """Same purpose as agent_service.py's own (pre-move) version, extended
     with the 4 new multi-agent pipeline tools. Kept as one function (not
@@ -419,8 +428,8 @@ def render_tool_call_content(tool_name: str, args: dict) -> str:
         return f"port {args.get('port', '')}"
     # --- Attack Vector tools (multi-agent pipeline AND single_agent mode -
     # see single_agent_vector_tools.py) ---
-    if tool_name == "propose_attack_vector":
-        return "; ".join(str(d) for d in args.get("descriptions", []))
+    if tool_name in ("propose_attack_vector", "propose_foothold_vector"):
+        return "; ".join(_proposed_vector_label(item) for item in args.get("vectors", []))
     if tool_name == "start_attack_vector":
         return str(args.get("attack_vector_id", ""))
     if tool_name == "report_outcome":

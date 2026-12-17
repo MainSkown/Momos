@@ -58,7 +58,7 @@ def _make_vulnerability(pg_container, target_id, project_id):
 
 
 def _make_attack_vector(pg_container, project_id, target_id, **overrides):
-    fields = dict(project_id=project_id, target_id=target_id, description="vector")
+    fields = dict(project_id=project_id, target_id=target_id, name="vector", description="vector")
     fields.update(overrides)
     return pg_container.add_attack_vector(AttackVector(**fields))
 

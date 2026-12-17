@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from typing import Optional
 from sqlmodel import SQLModel, Field, Column, DateTime
 from sqlalchemy import LargeBinary
-from .attack_vector_scheme import AttackVectorStatus
+from .attack_vector_scheme import AttackVectorStatus, VectorContentBase
 
 
 class FootholdBase(SQLModel):
@@ -79,11 +79,7 @@ class ResponseFoothold(SQLModel):
     model_config = {"from_attributes": True, "json_schema_extra": {"title": "Foothold"}}
 
 
-class FootholdAttackVectorBase(SQLModel):
-    # A concrete, specific candidate found during local enumeration of this
-    # Foothold - see foothold_scouting_starting_prompt's own
-    # propose_foothold_vector guidance in project_scheme.py.
-    description: str
+class FootholdAttackVectorBase(VectorContentBase):
     status: AttackVectorStatus = AttackVectorStatus.PENDING
     discovered_by_run_id: Optional[uuid.UUID] = Field(
         default=None, foreign_key="agentrun.id"

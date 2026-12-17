@@ -56,6 +56,7 @@ def _make_foothold(pg_container, project_id, target_id, **overrides):
 
 def _make_foothold_attack_vector(pg_container, foothold_id, project_id, target_id, **overrides):
     fields = dict(
+        name="writable cron entry",
         description="writable cron entry",
         foothold_id=foothold_id,
         project_id=project_id,

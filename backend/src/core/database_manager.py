@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, timezone
 from sqlmodel import SQLModel, Session, create_engine, select
-from sqlalchemy import delete, text, inspect, func, or_
+from sqlalchemy import delete, text, inspect, func, or_, update
 from . import settings
 from typing import List, Optional, Tuple, TypeVar, Type, TYPE_CHECKING
 
@@ -16,8 +16,12 @@ from src.schemas.project_scheme import (
 from src.schemas.target_scheme import Target
 from src.schemas.vulnerability_scheme import Vulnerability
 from src.schemas.agent_log_scheme import AgentLog, AgentLogType
-from src.schemas.agent_run_scheme import AgentRun
-from src.schemas.attack_vector_scheme import AttackVector, AttackVectorStatus
+from src.schemas.agent_run_scheme import AgentRun, AgentRunState
+from src.schemas.attack_vector_scheme import (
+    MAX_VECTOR_NAME_LENGTH,
+    AttackVector,
+    AttackVectorStatus,
+)
 from src.schemas.foothold_scheme import Foothold, FootholdAttackVector
 from src.schemas.test_session_scheme import (
     TestSession,
@@ -311,6 +315,24 @@ class DatabaseManager:
                     "(target_id, test_session_id, host, protocol, username) WHERE reachable"
                 )
             )
+            conn.commit()
+
+        self._migrate_vector_name_and_port()
+
+    def _migrate_vector_name_and_port(self):
+        # Existing vectors only ever had a description, so their name is
+        # derived from it. name is added nullable first because the table
+        # may already hold rows; SET NOT NULL then matches what create_all
+        # builds on a fresh database.
+        with self.engine.connect() as conn:
+            for table in ("attackvector", "footholdattackvector"):
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS name TEXT"))
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS port INTEGER"))
+                conn.execute(
+                    text(f"UPDATE {table} SET name = left(description, :max_length) WHERE name IS NULL"),
+                    {"max_length": MAX_VECTOR_NAME_LENGTH},
+                )
+                conn.execute(text(f"ALTER TABLE {table} ALTER COLUMN name SET NOT NULL"))
             conn.commit()
 
     def get_session(self):
@@ -1158,6 +1180,16 @@ class DatabaseManager:
                 test_session.outcome = TestSessionOutcome.ABORTED
                 test_session.ended_at = last_activity
                 session.add(test_session)
+                # No task is left to ever finish these, and the dashboard
+                # reads a RUNNING run as live (so its target can't be stopped).
+                session.exec(
+                    update(AgentRun)
+                    .where(
+                        AgentRun.session_id == test_session.id,
+                        AgentRun.status == AgentRunState.RUNNING,
+                    )
+                    .values(status=AgentRunState.FAILED)
+                )
 
             session.commit()
 

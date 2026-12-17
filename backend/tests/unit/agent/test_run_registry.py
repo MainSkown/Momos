@@ -409,6 +409,7 @@ class TestBroadcastFootholdAttackVector:
             foothold_id=uuid.uuid4(),
             project_id=uuid.uuid4(),
             target_id=uuid.uuid4(),
+            name="SUID backup binary",
             description="SUID binary on /usr/local/bin/backup",
         )
 
@@ -582,6 +583,26 @@ class TestRenderToolCallContent:
             "report_outcome", {"outcome": "vulnerable", "summary": "anon ftp login"}
         )
         assert content == "[vulnerable] anon ftp login"
+
+    @pytest.mark.parametrize("tool_name", ["propose_attack_vector", "propose_foothold_vector"])
+    def test_propose_tools_list_each_vector_by_name_and_port(self, tool_name):
+        content = run_registry.render_tool_call_content(
+            tool_name,
+            {
+                "vectors": [
+                    {"name": "vsftpd backdoor", "port": 21, "description": "x" * 500},
+                    {"name": "anon smb share", "port": None, "description": "y"},
+                    {"name": "weak sudo rule", "description": "z"},
+                ]
+            },
+        )
+        assert content == "vsftpd backdoor (port 21); anon smb share; weak sudo rule"
+
+    def test_propose_attack_vector_tolerates_a_malformed_item(self):
+        content = run_registry.render_tool_call_content(
+            "propose_attack_vector", {"vectors": ["just a string", {"port": 80}]}
+        )
+        assert "just a string" in content
 
     def test_unknown_tool_name_falls_back_to_a_key_value_join(self):
         content = run_registry.render_tool_call_content("some_future_tool", {"a": 1, "b": "x"})

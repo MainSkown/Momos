@@ -2,9 +2,15 @@ import uuid
 from enum import Enum
 from datetime import datetime, timezone
 from typing import List, Optional
+from pydantic import BaseModel, ConfigDict
 from sqlmodel import SQLModel, Field, Relationship, Column, DateTime
 from sqlalchemy import ARRAY, String
 from . import Target
+
+MAX_VECTOR_NAME_LENGTH = 80
+MAX_VECTOR_DESCRIPTION_LENGTH = 2000
+MIN_PORT = 1
+MAX_PORT = 65535
 
 
 class AttackVectorStatus(str, Enum):
@@ -19,12 +25,42 @@ class AttackVectorStatus(str, Enum):
     INCONCLUSIVE = "inconclusive"
 
 
-class AttackVectorBase(SQLModel):
+class VectorContentBase(SQLModel):
+    name: str
+    port: Optional[int] = None
     # A concrete, specific candidate (e.g. "vsftpd 2.3.4 on port 21 - check
     # for the known backdoor") - see scouting_starting_prompt's own
     # propose_attack_vector guidance in project_scheme.py. Not a vague
     # "check this port" note.
     description: str
+
+
+class VectorProposal(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    name: str = Field(
+        min_length=1,
+        max_length=MAX_VECTOR_NAME_LENGTH,
+        description="Short label for the candidate, e.g. 'vsftpd 2.3.4 backdoor'.",
+    )
+    port: Optional[int] = Field(
+        default=None,
+        ge=MIN_PORT,
+        le=MAX_PORT,
+        description="The TCP/UDP port this vector concerns. Omit or null if it is not tied to one port.",
+    )
+    description: str = Field(
+        min_length=1,
+        max_length=MAX_VECTOR_DESCRIPTION_LENGTH,
+        description=(
+            "What was observed (the command run and its key output lines, version or banner "
+            "evidence) and exactly what to test next, so the agent that tests it does not "
+            "repeat the enumeration."
+        ),
+    )
+
+
+class AttackVectorBase(VectorContentBase):
     status: AttackVectorStatus = AttackVectorStatus.PENDING
     # The agent_run that proposed this vector - either the scouting run, or
     # a pentesting run that surfaced it mid-exploitation (see pentesting's

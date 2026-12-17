@@ -6,9 +6,10 @@ wrong-vector resolution would misattribute a result, so that's the one to
 get exactly right below."""
 
 import uuid
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from pydantic import ValidationError
 
 from src.core.agent import agent_tools
 from src.core.agent.agent_tools.roles import single_agent_vector_tools as sa_tools
@@ -319,3 +320,223 @@ async def test_report_outcome_without_get_last_raw_output_skips_the_evidence_che
 
     assert "Recorded outcome for v-1: vulnerable" in result
     fake_db.update_attack_vector.assert_called_once()
+
+
+# --- propose_attack_vector: structured vectors ---
+
+LONG_DESCRIPTION = "nmap -sV output: 21/tcp open ftp vsftpd 2.3.4. " + "x" * 300 + " END-OF-EVIDENCE"
+
+
+def _proposal(name="vsftpd 2.3.4 backdoor", port=21, description=LONG_DESCRIPTION):
+    return {"name": name, "port": port, "description": description}
+
+
+def _propose_tool(ids, has_tested=lambda: True):
+    return sa_tools.create_propose_attack_vector_tool(
+        ids["project_id"], ids["target_id"], ids["agent_run_id"], has_tested=has_tested
+    )
+
+
+@pytest.mark.asyncio
+async def test_propose_attack_vector_saves_name_port_and_description(monkeypatch, ids):
+    fake_db = _wire_db(monkeypatch)
+    broadcast = AsyncMock()
+    monkeypatch.setattr(sa_tools.run_registry, "broadcast_attack_vector", broadcast)
+
+    await _propose_tool(ids).ainvoke({"vectors": [_proposal()]})
+
+    saved = fake_db.add_attack_vector.call_args.args[0]
+    assert (saved.name, saved.port, saved.description) == (
+        "vsftpd 2.3.4 backdoor",
+        21,
+        LONG_DESCRIPTION,
+    )
+    assert saved.discovered_by_run_id == ids["agent_run_id"]
+    broadcast.assert_awaited_once_with(saved)
+
+
+@pytest.mark.asyncio
+async def test_propose_attack_vector_result_lists_ids_with_labels(monkeypatch, ids):
+    fake_db = _wire_db(monkeypatch)
+
+    result = await _propose_tool(ids).ainvoke(
+        {"vectors": [_proposal(), _proposal(name="Weak SSH policy", port=None, description="x")]}
+    )
+
+    first_id, second_id = (c.args[0].id for c in fake_db.add_attack_vector.call_args_list)
+    assert result == (
+        "Recorded 2 attack vector(s):\n"
+        f"- {first_id}: vsftpd 2.3.4 backdoor (port 21)\n"
+        f"- {second_id}: Weak SSH policy"
+    )
+    assert LONG_DESCRIPTION not in result
+
+
+@pytest.mark.asyncio
+async def test_propose_attack_vector_collapses_in_batch_duplicates(monkeypatch, ids):
+    fake_db = _wire_db(monkeypatch)
+
+    result = await _propose_tool(ids).ainvoke(
+        {"vectors": [_proposal(), _proposal(name="  VSFTPD 2.3.4 BACKDOOR  ")]}
+    )
+
+    fake_db.add_attack_vector.assert_called_once()
+    assert "Skipped 1 already-proposed duplicate(s)" in result
+
+
+@pytest.mark.asyncio
+async def test_propose_attack_vector_rejected_before_any_real_tool_call(monkeypatch, ids):
+    fake_db = _wire_db(monkeypatch)
+
+    result = await _propose_tool(ids, has_tested=lambda: False).ainvoke({"vectors": [_proposal()]})
+
+    assert "haven't actually run anything" in result
+    fake_db.add_attack_vector.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "bad_item",
+    [
+        _proposal(port=70000),
+        _proposal(name="   "),
+        _proposal(description=""),
+    ],
+    ids=["port-out-of-range", "blank-name", "empty-description"],
+)
+async def test_one_invalid_vector_rejects_the_whole_propose_call(monkeypatch, ids, bad_item):
+    fake_db = _wire_db(monkeypatch)
+
+    with pytest.raises(ValidationError) as rejected:
+        await _propose_tool(ids).ainvoke({"vectors": [_proposal(name="valid one", port=80), bad_item]})
+
+    assert rejected.value.errors()[0]["loc"][0] == "vectors"
+    fake_db.add_attack_vector.assert_not_called()
+
+
+def test_propose_attack_vector_schema_exposes_the_vector_field_descriptions(ids):
+    schema = _propose_tool(ids).tool_call_schema.model_json_schema()
+
+    vector_properties = schema["$defs"]["VectorProposal"]["properties"]
+    for field in ("name", "port", "description"):
+        assert vector_properties[field]["description"]
+
+
+# --- start_attack_vector: the brief the tester receives ---
+
+
+def _stored_vector(ids, description=LONG_DESCRIPTION, port=21):
+    vector = MagicMock(
+        id="v-1",
+        target_id=ids["target_id"],
+        status=AttackVectorStatus.PENDING,
+        port=port,
+        description=description,
+    )
+    vector.name = "vsftpd 2.3.4 backdoor"
+    return vector
+
+
+@pytest.mark.asyncio
+async def test_start_attack_vector_returns_name_port_and_full_description(monkeypatch, ids):
+    _wire_db(monkeypatch, _stored_vector(ids))
+    current = _CurrentVector()
+    tool = sa_tools.create_start_attack_vector_tool(
+        ids["target_id"], current.get, current.set, current.clear_tested
+    )
+
+    result = await tool.ainvoke({"attack_vector_id": "v-1"})
+
+    assert result.startswith("Selected v-1")
+    assert "Name: vsftpd 2.3.4 backdoor" in result
+    assert "Port: 21" in result
+    assert LONG_DESCRIPTION in result
+
+
+@pytest.mark.asyncio
+async def test_start_attack_vector_omits_port_line_when_not_tied_to_a_port(monkeypatch, ids):
+    _wire_db(monkeypatch, _stored_vector(ids, port=None))
+    current = _CurrentVector()
+    tool = sa_tools.create_start_attack_vector_tool(
+        ids["target_id"], current.get, current.set, current.clear_tested
+    )
+
+    result = await tool.ainvoke({"attack_vector_id": "v-1"})
+
+    assert "Name: vsftpd 2.3.4 backdoor" in result
+    assert "Port:" not in result
+
+
+# --- report_outcome: new_vectors are structured ---
+
+
+@pytest.mark.asyncio
+async def test_report_outcome_saves_new_vectors_with_name_port_and_description(monkeypatch, ids):
+    fake_db = _wire_db(monkeypatch, _stored_vector(ids))
+    current = _CurrentVector()
+    current.current_id = "v-1"
+    current.tested = True
+    tool = sa_tools.create_report_outcome_tool(
+        ids["project_id"],
+        ids["target_id"],
+        ids["agent_run_id"],
+        current.get,
+        current.set,
+        current.has_tested,
+        current.clear_tested,
+    )
+
+    await tool.ainvoke(
+        {
+            "outcome": "not_vulnerable",
+            "summary": "checked",
+            "new_vectors": [_proposal(name="SMB anonymous share", port=445, description="smbclient -L: public")],
+        }
+    )
+
+    new_vector = fake_db.add_attack_vector.call_args.args[0]
+    assert (new_vector.name, new_vector.port, new_vector.description) == (
+        "SMB anonymous share",
+        445,
+        "smbclient -L: public",
+    )
+
+
+@pytest.mark.asyncio
+async def test_report_outcome_rejects_invalid_new_vector_before_writing_anything(monkeypatch, ids):
+    fake_db = _wire_db(monkeypatch, _stored_vector(ids))
+    current = _CurrentVector()
+    current.current_id = "v-1"
+    current.tested = True
+    tool = sa_tools.create_report_outcome_tool(
+        ids["project_id"],
+        ids["target_id"],
+        ids["agent_run_id"],
+        current.get,
+        current.set,
+        current.has_tested,
+        current.clear_tested,
+    )
+
+    with pytest.raises(ValidationError):
+        await tool.ainvoke(
+            {
+                "outcome": "not_vulnerable",
+                "summary": "checked",
+                "new_vectors": [_proposal(), _proposal(port=70000)],
+            }
+        )
+
+    fake_db.update_attack_vector.assert_not_called()
+    fake_db.add_attack_vector.assert_not_called()
+    assert current.current_id == "v-1"
+
+
+@pytest.mark.asyncio
+async def test_propose_attack_vector_empty_list_rejected(monkeypatch, ids):
+    fake_db = _wire_db(monkeypatch)
+
+    result = await _propose_tool(ids).ainvoke({"vectors": []})
+
+    assert "cannot be empty" in result
+    fake_db.add_attack_vector.assert_not_called()

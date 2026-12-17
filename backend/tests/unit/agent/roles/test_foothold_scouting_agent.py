@@ -17,6 +17,7 @@ import pytest
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import MemorySaver
 
+from src.core.agent.agent_tools.roles import foothold_scouting_tools
 from src.core.agent.roles.agents import foothold_scouting_agent as fs_mod
 
 
@@ -212,3 +213,110 @@ async def test_resumed_run_skips_reconnect(monkeypatch):
     fake_db.get_foothold.assert_not_called()
     fake_get_manager.assert_not_called()
     assert agent._proposed_vector_history == {"already found"}
+
+
+# --- Proposed-vector dedup: a vector is a name+port label, not free text ---
+
+FOOTHOLD_SUID = {
+    "name": "world-writable SUID backup script",
+    "port": None,
+    "description": "find / -perm -4000: /usr/local/bin/backup.sh mode 4777. Test writing to it for root escalation.",
+}
+
+
+def _propose_tool_for(agent, monkeypatch):
+    fake_db = MagicMock()
+    fake_db.add_foothold_attack_vector.side_effect = lambda v: v
+    monkeypatch.setattr(foothold_scouting_tools, "db_manager", fake_db)
+    monkeypatch.setattr(
+        foothold_scouting_tools.run_registry, "broadcast_foothold_attack_vector", AsyncMock()
+    )
+    agent._mark_tested()
+    tool = next(
+        t for t in agent.tools if t.name == foothold_scouting_tools.PROPOSE_FOOTHOLD_VECTOR_TOOL_NAME
+    )
+    return tool, fake_db
+
+
+@pytest.mark.asyncio
+async def test_propose_foothold_vector_populates_the_dedup_buffer_with_labels(monkeypatch):
+    agent = _make_agent(monkeypatch)
+    propose_tool, _ = _propose_tool_for(agent, monkeypatch)
+
+    result = await propose_tool.ainvoke({"vectors": [FOOTHOLD_SUID]})
+
+    assert "Recorded 1 attack vector" in result
+    assert agent._pending_proposed_vectors == ["world-writable SUID backup script"]
+
+
+@pytest.mark.asyncio
+async def test_duplicate_is_still_rejected_after_the_buffer_was_drained_by_a_turn(monkeypatch):
+    agent = _make_agent(monkeypatch)
+    agent.llm_with_tools.ainvoke = AsyncMock(return_value=AIMessage(content="ok", tool_calls=[]))
+    propose_tool, fake_db = _propose_tool_for(agent, monkeypatch)
+    await propose_tool.ainvoke({"vectors": [FOOTHOLD_SUID]})
+
+    update = await agent._call_model(
+        {"messages": [], "proposed_vectors": []}
+    )
+    second = await propose_tool.ainvoke({"vectors": [{**FOOTHOLD_SUID, "name": "WORLD-WRITABLE suid backup script"}]})
+
+    assert update["proposed_vectors"] == ["world-writable SUID backup script"]
+    assert "Skipped 1 already-proposed duplicate" in second
+    assert fake_db.add_foothold_attack_vector.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_same_name_on_another_port_is_proposed_as_new(monkeypatch):
+    agent = _make_agent(monkeypatch)
+    propose_tool, fake_db = _propose_tool_for(agent, monkeypatch)
+
+    await propose_tool.ainvoke({"vectors": [{**FOOTHOLD_SUID, "port": 80}]})
+    result = await propose_tool.ainvoke({"vectors": [{**FOOTHOLD_SUID, "port": 8080}]})
+
+    assert "Recorded 1 attack vector" in result
+    assert fake_db.add_foothold_attack_vector.call_count == 2
+    assert agent._pending_proposed_vectors == [
+        "world-writable SUID backup script (port 80)",
+        "world-writable SUID backup script (port 8080)",
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "checkpointed_entry",
+    ["world-writable suid backup script - find / -perm -4000 output", "world-writable SUID backup script"],
+    ids=["old-format-description", "label"],
+)
+async def test_resumed_run_loads_checkpointed_entries_without_error(monkeypatch, checkpointed_entry):
+    agent = _make_agent(monkeypatch)
+    propose_tool, fake_db = _propose_tool_for(agent, monkeypatch)
+    config = {"configurable": {"thread_id": "t-resume-vectors"}}
+    await agent.app.aupdate_state(
+        config,
+        {
+            "messages": [AIMessage(content="ok", tool_calls=[])],
+            "proposed_vectors": [checkpointed_entry],
+            "finish_summary": None,
+        },
+        as_node="agent",
+    )
+
+    async def fake_run_graph_loop(*args, **kwargs):
+        return
+        yield  # pragma: no cover - makes this an async generator
+
+    monkeypatch.setattr(fs_mod.common, "run_graph_loop", fake_run_graph_loop)
+    await _drain(
+        agent.start_agent(
+            start_prompt="go", thread_id="t-resume-vectors", should_interrupt=True, stop_event=None
+        )
+    )
+
+    result = await propose_tool.ainvoke({"vectors": [FOOTHOLD_SUID]})
+
+    if checkpointed_entry == "world-writable SUID backup script":
+        assert "Skipped 1 already-proposed duplicate" in result
+        fake_db.add_foothold_attack_vector.assert_not_called()
+    else:
+        assert "Recorded 1 attack vector" in result

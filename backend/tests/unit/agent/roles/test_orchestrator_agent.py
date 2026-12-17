@@ -9,17 +9,21 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from langgraph.checkpoint.memory import MemorySaver
 
+from src.core.agent.agent_tools.roles.vector_rendering import BOARD_DESCRIPTION_MAX_CHARS
 from src.core.agent.roles.agents import orchestrator_agent as orch_mod
 from src.schemas.attack_vector_scheme import AttackVectorStatus
 
 
-def _vector(status, linked=None, description="desc", vid=None):
-    return MagicMock(
+def _vector(status, linked=None, description="desc", vid=None, name="vec name", port=None):
+    vector = MagicMock(
         id=vid or str(uuid.uuid4()),
         status=status,
         linked_vulnerability_id=linked,
+        port=port,
         description=description,
     )
+    vector.name = name
+    return vector
 
 
 def _foothold(
@@ -249,6 +253,28 @@ def test_render_context_message_tags_reported_vectors(monkeypatch):
     assert "[reported]" not in unreported_line
 
 
+def test_render_context_message_board_shows_name_port_and_truncated_description(monkeypatch):
+    agent, fake_db = _make_agent(monkeypatch)
+    agent._mark_scouting_done()
+    long_description = "e" * 2000
+    fake_db.get_attack_vectors_for_target.return_value = [
+        _vector(
+            AttackVectorStatus.PENDING,
+            vid="v1",
+            name="vsftpd backdoor",
+            port=21,
+            description=long_description,
+        )
+    ]
+
+    message = agent._render_context_message({"messages": []})
+
+    vector_line = next(l for l in message.content.splitlines() if "v1" in l)
+    assert "v1: vsftpd backdoor (port 21)" in vector_line
+    assert long_description not in message.content
+    assert vector_line.endswith("e" * BOARD_DESCRIPTION_MAX_CHARS + "…")
+
+
 # --- _render_context_message: Footholds section ---
 
 
@@ -344,6 +370,21 @@ def test_render_context_message_non_pending_foothold_vector_never_gets_note(
     lines = message.content.splitlines()
     vector_line = next(l for l in lines if "fv3" in l)
     assert "cannot dispatch" not in vector_line
+
+
+def test_render_context_message_foothold_vector_line_shows_name_and_truncated_description(monkeypatch):
+    agent, fake_db = _make_agent(monkeypatch, allow_foothold_pentesting=True)
+    fake_db.get_attack_vectors_for_target.return_value = []
+    fake_db.get_footholds_for_target.return_value = [_foothold(reachable=True, scouted=True, fid="f6")]
+    fake_db.get_foothold_attack_vectors_for_foothold.return_value = [
+        _vector(AttackVectorStatus.PENDING, vid="fv4", name="sudo misconfig", description="s" * 2000)
+    ]
+
+    message = agent._render_context_message({"messages": []})
+
+    vector_line = next(l for l in message.content.splitlines() if "fv4" in l)
+    assert "fv4: sudo misconfig — " + "s" * BOARD_DESCRIPTION_MAX_CHARS + "…" in vector_line
+    assert "s" * 2000 not in message.content
 
 
 # --- start_agent wires check_done_mid_turn=False (the orchestrator's own

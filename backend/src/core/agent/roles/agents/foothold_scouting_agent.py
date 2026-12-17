@@ -37,6 +37,8 @@ from src.core.agent import agent_tools
 from src.core.kali_integration import kali_registry
 from .. import common
 from src.core.agent.agent_tools.roles import foothold_scouting_tools
+from src.core.agent.agent_tools.roles.vector_proposals import vector_label
+from src.schemas.attack_vector_scheme import VectorProposal
 
 _MAX_PROPOSED_VECTORS_SHOWN = 40
 # A reconnect exception's str() could in principle be huge (e.g. a verbose
@@ -82,8 +84,8 @@ class FootholdScoutingAgent:
         # cycle works.
         self._has_real_action: bool = False
         self._pending_proposed_vectors: List[str] = []
-        # Every description ever accepted this run - seeded from the
-        # checkpoint on resume, see start_agent.
+        # Casefolded label of every vector ever accepted this run - seeded
+        # from the checkpoint on resume, see start_agent.
         self._proposed_vector_history: set = set()
 
         self.tools = agent_tools.build_foothold_scouting_agent_tools(
@@ -135,18 +137,19 @@ class FootholdScoutingAgent:
         # factory expects.
         pass
 
-    def _register_proposed_vector(self, description: str) -> bool:
+    def _register_proposed_vector(self, proposal: VectorProposal) -> bool:
         """The real dedup check+update propose_foothold_vector needs - see
         foothold_scouting_tools.create_propose_foothold_vector_tool's own
-        docstring. Returns False (reject, don't save) for a description
-        already in _proposed_vector_history; otherwise records it into
-        both that history set and _pending_proposed_vectors (drained into
-        the persisted FootholdScoutingState.proposed_vectors by
-        _call_model) and returns True."""
-        if description in self._proposed_vector_history:
+        docstring. Returns False (reject, don't save) for a name+port already
+        in _proposed_vector_history; otherwise records its label into both
+        that history set and _pending_proposed_vectors (drained into the
+        persisted FootholdScoutingState.proposed_vectors by _call_model) and
+        returns True."""
+        label = vector_label(proposal.name, proposal.port)
+        if label.casefold() in self._proposed_vector_history:
             return False
-        self._proposed_vector_history.add(description)
-        self._pending_proposed_vectors.append(description)
+        self._proposed_vector_history.add(label.casefold())
+        self._pending_proposed_vectors.append(label)
         return True
 
     def _mark_tested(self):
@@ -285,7 +288,9 @@ class FootholdScoutingAgent:
         if existing_state.values:
             input_data = None
             self.finish_summary = existing_state.values.get("finish_summary", self.finish_summary)
-            self._proposed_vector_history = set(existing_state.values.get("proposed_vectors") or [])
+            self._proposed_vector_history = {
+                entry.casefold() for entry in existing_state.values.get("proposed_vectors") or []
+            }
             # Deliberately NOT re-attempting the reconnect here - see this
             # module's own docstring / the implementation plan's open
             # question on whether a resumed run should re-verify its
